@@ -86,7 +86,7 @@ export async function runExportSaveTests({ test, assert, eq }) {
     assert(thrown instanceof TypeError, "a programming error surfaces as itself");
   });
 
-  await test("export save: with the download log on, an identical export (same rows, same format) is not saved again; a new one is saved and logged", async () => {
+  await test("export save: with the download log on, an identical export (same rows, same format) is not saved again; a new one is saved and logged with its IREPS account", async () => {
     const posted = [];
     const key = downloadKey.export("crn", await exportFingerprint("xlsx", ROWS));
     const recon = async (url, init = {}) => {
@@ -117,13 +117,21 @@ export async function runExportSaveTests({ test, assert, eq }) {
 
       recon.already = false;
       const io2 = fakeIo();
-      const saved = await saveExportFile(FILE, TARGET(SAVE_DESTINATION.LOCAL), { ...io2, logDeps: { fetch: recon } });
+      const account = { irepsAccountId: "833", operatingUnit: "HOSUR" };
+      const saved = await saveExportFile(FILE, { ...TARGET(SAVE_DESTINATION.LOCAL), account }, { ...io2, logDeps: { fetch: recon } });
       eq(saved.skipped, undefined);
       eq(io2.calls.download.length, 1);
       for (let i = 0; i < 20 && posted.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
       eq(posted.length, 1, "the save is recorded in the download log");
       eq(posted[0].doc_key, key, "keyed by the rows' fingerprint, not the file name");
       eq(posted[0].destination, "local");
+      eq(posted[0].ireps_account_id, "833", "the record names the IREPS account the export was read from");
+
+      // an account that could not be read is left out, never guessed
+      await saveExportFile(FILE, TARGET(SAVE_DESTINATION.LOCAL), { ...fakeIo(), logDeps: { fetch: recon } });
+      for (let i = 0; i < 20 && posted.length === 1; i++) await new Promise((r) => setTimeout(r, 10));
+      eq(posted.length, 2);
+      eq("ireps_account_id" in posted[1], false, "no account read: no account in the record");
     } finally {
       globalThis.fetch = realFetch;
       applyDownloadLogConfig({ downloadLog: { enabled: false } });

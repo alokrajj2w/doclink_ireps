@@ -288,7 +288,9 @@ IREPS origin and the requests use `credentials: "include"`.
 **The IREPS account check** (`GET /epsn/home/showHome.do`) reads which account
 is logged in. It serves the tender and correspondence views and runs
 (`tender/tender-account.js`, before a run and again before each tender and
-category), the scheduler, and the ECM unit of a document run
+category), the scheduler, the ECM unit of a document run, and the download-log
+record of a manual Bill Status / CRN / R-NOTE export (one check after the
+export's search, only while the download log is on; since 30 Nov 2026)
 (`services/ireps-account-service.js`).
 * Only IREPS's own login page means "not logged in" (`isIrepsLoginHtml` in
   `utils/ireps-account.js`, or a page that asks for a password).
@@ -1561,7 +1563,8 @@ answer.
 **My Downloads.** The download icon at the top right of the panel (next to the
 IREPS / RECON pills; click again to go back) shows what the log holds for the
 signed-in user as a table, newest first: **Date** (dd/mm/yyyy and time, IST),
-**Type**, **File** (with the IREPS account) and **Location** (**Local**,
+**Type**, **File** (with the IREPS account it came from, e.g. "IREPS 833"; manual
+Bill Status / CRN / R-NOTE exports saved before 30 Nov 2026 have none) and **Location** (**Local**,
 **ECM · Hosur** / **ECM · Rohtak** with its folder - hover for the full path -
 and "already there" when the ECM already had it, or **S3**). It opens on the **last 3 days that had
 downloads**, in a **Day** dropdown with each day's count ("Mon 30/11/2026 · 21 downloads"; on a Monday after a
@@ -2193,6 +2196,8 @@ Recon sign-in, or when a manual job ends.
 * Before anything is fetched, every document key (`downloadKey`) is reserved for the run's claim
   (`/api/doclink/documents/reserve`). A key anyone already saved for the account and destination (scheduled or
   manual, from the download log) is skipped without a question: "Already saved by Priya on 2026-11-17 at 09:08".
+  A manual save counts when its log record names the account: every PDF, and since 30 Nov 2026 every Bill Status,
+  CRN and R-NOTE export (an identical export a user already sent to S3 is not uploaded again).
   A reservation that fails downloads nothing.
 * Exports go to the Recon Engine (S3), PDFs to the ECM, whatever the panel's Save to switch says. There is no
   local fallback: a refused upload is a failed document, the slot ends `partial`, and the next check fetches

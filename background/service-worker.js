@@ -333,6 +333,17 @@ async function readActiveIrepsAccount() {
   return read;
 }
 
+/**
+ * The IREPS account a manual export (Bill Status, CRN, R-NOTE) names in its download-log record, as a document
+ * run's records do, so My Downloads shows it and a scheduled run sees the export. One home page request, made
+ * after the export's search and only while the log is on; null when it cannot be read (the export is saved all
+ * the same). A scheduled run's saveExport (`hooks.saveExport`) names its claim's account itself.
+ */
+async function exportLogAccount(hooks) {
+  if (hooks.saveExport || !(await loadDownloadLogConfig())) return null;
+  return irepsAccountForEcm({ forEcm: false });
+}
+
 /** How long a run waits for the panel's "download again?" answer before skipping those files. */
 const REDOWNLOAD_ANSWER_TIMEOUT_MS = 4 * 60 * 1000;
 
@@ -507,6 +518,7 @@ async function runDownloadWorkflow(options, panelTabId, hooks = {}) {
 
   // Step 6: save - Downloads folder or the Recon Engine (S3).
   const toRecon = destination === SAVE_DESTINATION.RECON;
+  const account = await exportLogAccount(hooks);
   await progress(STAGES.DOWNLOADING, toRecon ? "Uploading to the Recon Engine (S3)..." : undefined);
   const saveExport = hooks.saveExport || saveExportFile;
   const saved = await saveExport(file, {
@@ -517,7 +529,8 @@ async function runDownloadWorkflow(options, panelTabId, hooks = {}) {
     localErrorCode: "DOWNLOAD_ERROR",
     records: result.bills,
     label: "Bill Status",
-    ask: askPanel(panelTabId)
+    ask: askPanel(panelTabId),
+    account
   });
 
   const summary = {
@@ -786,6 +799,7 @@ async function runDocumentDownloadWorkflow(criteria, options, panelTabId, hooks 
 
   // Step 7: save - Downloads folder or the Recon Engine (S3).
   const toRecon = destination === SAVE_DESTINATION.RECON;
+  const account = await exportLogAccount(hooks);
   await documentProgress(criteria, DOCUMENT_STAGES.DOWNLOADING, toRecon ? "Uploading to the Recon Engine (S3)..." : undefined);
   const saveExport = hooks.saveExport || saveExportFile;
   const saved = await saveExport(file, {
@@ -796,7 +810,8 @@ async function runDocumentDownloadWorkflow(criteria, options, panelTabId, hooks 
     localErrorCode: "DOCUMENT_DOWNLOAD_ERROR",
     records: result.records,
     label,
-    ask: askPanel(panelTabId)
+    ask: askPanel(panelTabId),
+    account
   });
 
   const summary = {

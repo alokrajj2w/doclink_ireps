@@ -57,8 +57,9 @@ export async function saveExportFileTo(file, target, deps = DEFAULT_DEPS) {
  * Save an export file, checking the download log first.
  *
  * @param {import("./search-po/search-po-export.js").ExportFile} file
- * @param {{ destination: string, docType: string, localPath: string, filename: string, localErrorCode: string, records: object[], label: string, ask?: Function }} target
+ * @param {{ destination: string, docType: string, localPath: string, filename: string, localErrorCode: string, records: object[], label: string, ask?: Function, account?: { irepsAccountId?: string|null }|null }} target
  *        ask: the panel prompt for "download again?" (services/download-log.js preflightDownloads)
+ *        account: the IREPS account the export was read from, named in its download-log record (none when not read)
  * @param {{ uploadToRecon?: Function, downloadBytes?: Function, logDeps?: object }} [deps]
  *        logDeps: forwarded to the download-log check (tests pass a fake Recon fetch)
  * @returns {Promise<{ destination: string, downloadId: number|null, filename: string|null, storedPath: string|null, deduplicated: boolean, ingestStats: object|null, skipped?: boolean, skip?: object, warnings: string[] }>}
@@ -84,7 +85,7 @@ export async function saveExportFile(file, target, deps = {}) {
   }
   const saved = await saveExportFileTo(file, target, io);
   if (log) {
-    await logDownload(downloadRecord(log, { filename: saved.filename, destination }));
+    await logDownload(downloadRecord(log, { filename: saved.filename, destination, account: target.account }));
     flushDownloadLog();
   }
   return { ...saved, warnings };

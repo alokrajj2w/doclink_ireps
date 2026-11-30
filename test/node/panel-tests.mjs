@@ -959,6 +959,7 @@ const { accountFromHomeDocument } = await import('../../utils/ireps-account.js')
 const { parseIcSearchResults } = await import('../../services/inspection-certificate/ic-parser.js');
 const { parseMaSearchResults } = await import('../../services/ma/ma-parser.js');
 const { parsePoSearchResults } = await import('../../services/po/po-parser.js');
+const { parseCrnSearchResults } = await import('../../services/crn/crn-parser.js');
 const fixture = (name) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
 const HOME_833 = '<html><head><title>Bidder Home Page</title></head><body><table><tr><td class="welcomeLabel">A GIRIJA , FAIVELEY TRANSPORT RAIL TECHNOLOGIES INDIA PRIVATE LIMITED-HOSUR (IREPS ID- 833)</td></tr></table><a href="/epsn/home/logout.do">Log Out</a></body></html>';
 const WORKER_CONFIG = {
@@ -969,9 +970,10 @@ const WORKER_CONFIG = {
 /**
  * What the worker did: its broadcasts, the slots it finished, how often it asked who is signed in, how many IC
  * searches it posted. A test may answer an IC search (`icSearch`), a PDF link (`pdf`) and the download log's
- * "already downloaded?" check (`downloadsCheck`, keys -> answer).
+ * "already downloaded?" check (`downloadsCheck`, keys -> answer), and keep the records the log posts (`logged`, a list)
+ * and the path of each IREPS request (`requests`, a list).
  */
-const sw = { listener: null, alarm: null, broadcasts: [], finish: [], whoAmI: 0, due: [], notifications: [], poSearch: null, icSearch: null, icSearches: 0, pdf: null, downloadsCheck: null };
+const sw = { listener: null, alarm: null, broadcasts: [], finish: [], whoAmI: 0, due: [], notifications: [], poSearch: null, icSearch: null, icSearches: 0, pdf: null, downloadsCheck: null, logged: null, requests: null };
 const answer = (status, body, type = 'application/json') => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': type } });
 const page = (html, status = 200) => answer(status, html, 'text/html; charset=utf-8');
 async function workerFetch(url, init = {}) {
@@ -985,10 +987,16 @@ async function workerFetch(url, init = {}) {
     if (u.pathname === '/api/doclink/schedule/finish') return (sw.finish.push(JSON.parse(body)), answer(200, { slot: {} }));
     if (u.pathname === '/api/doclink/documents/reserve') return answer(200, { granted: JSON.parse(body).keys, taken: {} });
     if (u.pathname === '/api/doclink/downloads/check' && sw.downloadsCheck) return answer(200, sw.downloadsCheck(JSON.parse(body).keys));
+    if (u.pathname === '/api/doclink/downloads' && sw.logged) {
+      const { records } = JSON.parse(body);
+      sw.logged.push(...records);
+      return answer(201, { logged: records.length });
+    }
     if (u.pathname.startsWith('/api/doclink/')) return answer(200, {});
     return answer(404, {});
   }
   if (u.origin === IREPS) {
+    if (sw.requests) sw.requests.push(u.pathname);
     if (u.pathname === '/epsn/home/showHome.do') return page(HOME_833);
     if (u.pathname === '/epsn/vndr/activity/ajax.do') return answer(200, { nl: sw.notifications });
     // the Inspection Call List opens; every IC search on it fails (HTTP 404), unless a test answers it
@@ -1002,7 +1010,7 @@ async function workerFetch(url, init = {}) {
   }
   return page('<html><body>Not Found</body></html>', 404);
 }
-const SEARCH_PO_PARSERS = { PO: parsePoSearchResults, MA: parseMaSearchResults };
+const SEARCH_PO_PARSERS = { PO: parsePoSearchResults, MA: parseMaSearchResults, CRN: parseCrnSearchResults };
 /** The offscreen document (its parsers) and the panels (the broadcasts) as the worker reaches them. */
 async function workerSends(m) {
   if (m.target === 'offscreen') {
@@ -1277,6 +1285,30 @@ test('7.3 (worker): an IC Retry fetches only the failed ICs of the run, for its 
     chrome.storage.session.set = set;
     sw.icSearch = null;
     sw.pdf = null;
+    delete chrome.downloads;
+  }
+});
+
+test('Worker: a manual CRN export names the IREPS account in its download-log record, as a PDF run does (My Downloads shows "IREPS 833")', async () => {
+  const homePages = () => sw.requests.filter((p) => p === '/epsn/home/showHome.do').length;
+  sw.poSearch = async (body) => page(body.includes('searchParam=showPage') ? fixture('crn-search-page.html') : fixture('crn-results-page.html'));
+  sw.logged = [];
+  sw.requests = [];
+  chrome.downloads = fakeDownloads();
+  const job = () => ask({ type: MT.GET_DOCUMENT_JOB_STATE, criteria: 'CRN' });
+  try {
+    assert.equal((await ask({ type: MT.DOWNLOAD_IREPS_DOCUMENTS, criteria: 'CRN', options: { destination: 'local', format: 'xlsx' }, panelTabId: OWN_TAB })).started, true);
+    await until(async () => !(await job()).running, 600);
+    const state = await job();
+    assert.equal(state.status, 'complete', JSON.stringify(state.error || null));
+    await until(() => sw.logged.some((r) => r.doc_type === 'crn'), 600);
+    const crn = sw.logged.filter((r) => r.doc_type === 'crn');
+    assert.deepEqual(crn.map((r) => [r.destination, r.ireps_account_id]), [['local', '833']], 'read from the IREPS home page, as a PDF run reads it');
+    assert.equal(homePages(), 1, 'one home page request for the export');
+  } finally {
+    sw.poSearch = null;
+    sw.logged = null;
+    sw.requests = null;
     delete chrome.downloads;
   }
 });

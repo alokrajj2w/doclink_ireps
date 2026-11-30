@@ -933,9 +933,11 @@ Where the implementation differs from, or settles, the text above.
   call the Recon Engine on every page. The alarm and the panel's nudges always look.
 - **Panel IREPS check.** The panel's own IREPS session check counts as IREPS activity when it passes.
 - **ICs from notifications** writes no local manifest JSON when scheduled.
-- **Exports from manual runs** still don't carry `ireps_account_id`: reading it would add an IREPS request to every
-  manual export. A scheduled run therefore sees manual PDF downloads (which carry it) but not manual exports. An
-  identical export from a scheduled run is caught by its own reservation.
+- **Exports from manual runs** carry `ireps_account_id` since 30 Nov 2026 (the user asked, so My Downloads shows the
+  account on every row): the worker reads the home page once after the export's search, only while the download log
+  is on (`exportLogAccount` in `background/service-worker.js`). Before that a scheduled run saw manual PDF downloads
+  but not manual exports; now an identical export a user already saved to S3 is skipped as "already saved". An
+  identical export from a scheduled run is caught by its own reservation, as before.
 - **New error code.** `SCHEDULE_NOT_FOUND`, for an edit or delete of a schedule that is gone.
 
 **Timing change (2026-11-17)**
