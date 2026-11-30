@@ -2323,6 +2323,17 @@ test('Panel: each entry of a run\'s log is a card; its log lines sit under the n
   assert.deepEqual([...tender.children].map((c) => c.tagName), ['SPAN', 'SPAN', 'SMALL'], 'number, status, then the log lines under both');
   assert.ok(tender.lastElementChild.textContent.trim().length > 0, 'the failure says why');
 }));
+test('Panel: a document that failed is named in its tender\'s card ("<file> - <description>: why"), as a skipped one is; a part that failed as a whole says why once', () => withTenderPanel(async ($) => {
+  const ui = await import('../tender-ui.js');
+  assert.equal(ui.reasons({ note: 'IREPS is not responding', files: [{ fileName: '', status: 'FAILED', error: 'IREPS is not responding' }] }), 'IREPS is not responding', 'its note and its failed file: one line');
+  mk({ tenders: [futureT({ no: 'F1', nitId: '1', oid: '10', attachments: att('5821369') })], messages: [nitMsg('F1')] });
+  // IREPS serves the attachment as a PDF, but its bytes are no document (as tender 46265636's was, 30 Nov 2026)
+  intercept((m, u) => u.includes('/ireps/upload/att/5821369.pdf'), () => ({ status: 200, type: 'application/pdf', bytes: new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) }));
+  await clickRun($, 'btn-auto-run');
+  const card = $('auto-discovered-rows').children[0];
+  assert.equal(card.dataset.state, 'bad');
+  assert.match(card.lastElementChild.textContent, /^5821369\.pdf - Annexure: IREPS returned an unrecognised file type \(application\/pdf\)\.$/m, card.lastElementChild.textContent);
+}));
 test('Panel (1.15): a letter or tabulation found but not downloaded reads "failed" in red, never "none for these dates" / "nothing new"; letters downloaded before say so', () => withTenderPanel(async ($) => {
   mk({ inbox: { MyNegotiation: [], MyCounterOffer: [], MyAdvanceAcceptanceLetter: [{ no: 'L1', oid: '9', letter: '77', date: new Date(NOW()) }] }, loaAck: 'Try Again' });
   await clickRun($, 'btn-letter-loa');

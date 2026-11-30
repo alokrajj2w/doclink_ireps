@@ -346,6 +346,15 @@ function reportSharedFailure(run, result, outcome, build) {
   }
 }
 
+/** The name a document goes by in the panel ("5821368.pdf - SBD JUNE-26", "NIT / Tender document"); '' when unknown. */
+function itemTitle(item, build) {
+  try {
+    return build(item).meta?.title || '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * A document saved without all of its attached documents (a corrigendum, 2.1): each one missing is a failed document
  * of the category (so it is PARTIAL), and a scheduled run reports the document itself as failed with the first
@@ -427,7 +436,8 @@ async function downloadItems(run, result, items, build) {
       }
     } else {
       result.failed++;
-      result.files.push({ fileName: '', id: o.item.id || '', status: 'FAILED', error: o.error.message, code: o.error.code || '' });
+      // named as a downloaded or skipped document is, so the panel says which one failed
+      result.files.push({ fileName: '', id: o.item.id || '', title: itemTitle(o.item, build), status: 'FAILED', error: o.error.message, code: o.error.code || '' });
       log(result.category, `failed ${o.item.id || ''}: ${o.error.message}`);
       reportSharedFailure(run, result, o, build);
     }

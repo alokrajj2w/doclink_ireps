@@ -88,8 +88,16 @@ const catText = (c) => {
   const extra = [attached(c) ? `+${attached(c)} attached` : '', inEcm(c) ? `${inEcm(c)} in ECM` : '', c.alreadyDownloaded && c.status !== 'NOT_AVAILABLE' ? `${c.alreadyDownloaded} already downloaded` : ''].filter(Boolean);
   return extra.length ? `${text} (${extra.join(', ')})` : text;
 };
-// download-log skips say when / where, the ledger's only that they were skipped
-const reasons = (c) => [c.note, ...(c.files || []).map((f) => f.error || (f.ecm?.status === ECM_OUTCOME.FAILED ? describeEcmOutcome(f.ecm) : '')), ...(c.skippedFiles || []).map((f) => `${f.title || f.id}: ${describeSkip(f.skip)}`), ...(c.warnings || []).filter((w) => /download log|ECM could not be checked|attached document/i.test(w))].filter(Boolean).join('\n');
+// a file's problem, named by its document ("5821368.pdf - SBD JUNE-26: ...") as a skipped one is; a part that failed
+// as a whole has no document of its own and says only what happened
+const fileProblem = (f) => {
+  const problem = f.error || (f.ecm?.status === ECM_OUTCOME.FAILED ? describeEcmOutcome(f.ecm) : '');
+  const name = f.title || f.fileName || '';
+  return problem && name ? `${name}: ${problem}` : problem;
+};
+// download-log skips say when / where, the ledger's only that they were skipped; a part that failed as a whole says
+// why once (its note and its one failed file carry the same reason)
+export const reasons = (c) => [...new Set([c.note, ...(c.files || []).map(fileProblem), ...(c.skippedFiles || []).map((f) => `${f.title || f.id}: ${describeSkip(f.skip)}`), ...(c.warnings || []).filter((w) => /download log|ECM could not be checked|attached document/i.test(w))].filter(Boolean))].join('\n');
 const LABEL = { tenderPdf: 'NIT', attachments: 'Attachments', myOffer: 'My Offer', corrigenda: 'Corrigenda', negotiation: 'Negotiation', counterOffer: 'Counter offer', loa: 'LOA', correspondence: 'Correspondence', financialTabulation: 'Financial Tabulation', commercialTabulation: 'Commercial Tabulation' };
 const TABULATION_NAME = { financialTabulation: 'Financial Tabulation', commercialTabulation: 'Commercial Tabulation' };
 

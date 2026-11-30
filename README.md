@@ -45,10 +45,12 @@ account's unit (Hosur 833, Rohtak 60828) - see sections 15 and 16.
   downloaded reads "failed" (red), one downloaded before "already downloaded";
   "none for these dates" only when IREPS lists none. A NIT message IREPS does
   not open is a failed row, opened again by **Retry failed**. A run's log
-  (the tenders found, the result) shows one card per entry since 1.7.4: the
+  (the tenders found, the result) shows one card per entry since 1.7.5: the
   tender number and its status, then its details and log lines; the card's left
-  edge is green (done), red (failed) or grey, and a line repeated across the
-  tender's parts shows once, "(N times)". Run results, the Correspondence table
+  edge is green (done), red (failed) or grey. A document's line starts with its
+  name, a failed one's too ("5821368.pdf - SBD JUNE-26: IREPS returned an
+  unrecognised file type"), and a reason repeated across the tender's parts
+  shows once, "(N times)" (a part that failed as a whole counts once). Run results, the Correspondence table
   and the Scheduled runs lists are cards too. A list cut at
   DocLink's page limit (60 pages; 15 for a tender's own letter list and the My
   Messages notice check) says so (`TENDER_LIST_LIMIT`). An LOA is the published letter page alone,
