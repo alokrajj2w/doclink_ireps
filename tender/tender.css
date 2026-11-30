@@ -11,6 +11,12 @@
 .tender-row > span:last-child { text-align: right; }
 .tender-jobs { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 8px 0; }
 .tender-row small { white-space: pre-wrap; }
+/* a tender of a run's log as a card (.log-cards, popup.css): number and status on one line (the status wraps under a
+   long one), then its details and log lines in a light box */
+.log-cards > .tender-row { flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.log-cards > .tender-row > span:first-child { font-weight: 600; overflow-wrap: anywhere; }
+.log-cards > .tender-row > span:nth-child(2) { margin-left: auto; text-align: right; }
+.log-cards > .tender-row > small { flex-basis: 100%; margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: var(--surface-muted); color: var(--text-muted); opacity: 1; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .tender-dates { display: flex; gap: 8px; }
 .tender-dates .field { flex: 1; min-width: 0; }
 
@@ -26,7 +32,7 @@
 
 /* Pending correspondence view */
 .pc-force { display: block; font-size: 12px; margin: 6px 0; opacity: .8; }
-.pc-table-wrap { overflow-x: auto; margin-top: 10px; }
+.pc-table-wrap { overflow-x: auto; margin-top: 10px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .pc-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
 .pc-table th, .pc-table td { text-align: left; padding: 4px 5px; border-bottom: 1px solid rgba(128,128,128,.3); vertical-align: top; overflow-wrap: anywhere; }
 .pc-table th { font-weight: 600; white-space: nowrap; }

@@ -44,7 +44,12 @@ account's unit (Hosur 833, Rohtak 60828) - see sections 15 and 16.
   from the Correspondence view. A letter or tabulation found but not
   downloaded reads "failed" (red), one downloaded before "already downloaded";
   "none for these dates" only when IREPS lists none. A NIT message IREPS does
-  not open is a failed row, opened again by **Retry failed**. A list cut at
+  not open is a failed row, opened again by **Retry failed**. A run's log
+  (the tenders found, the result) shows one card per entry since 1.7.4: the
+  tender number and its status, then its details and log lines; the card's left
+  edge is green (done), red (failed) or grey, and a line repeated across the
+  tender's parts shows once, "(N times)". Run results, the Correspondence table
+  and the Scheduled runs lists are cards too. A list cut at
   DocLink's page limit (60 pages; 15 for a tender's own letter list and the My
   Messages notice check) says so (`TENDER_LIST_LIMIT`). An LOA is the published letter page alone,
   printed as Ctrl+P would: one `LOA_<tender>.pdf` per tender, and nothing the
@@ -302,6 +307,14 @@ export's search, only while the download log is on; since 30 Nov 2026)
   * In a run, only the part that needed the check fails.
   * The scheduler gives the slot back and asks again at its next check,
     instead of waiting for a new IREPS page load.
+* **NIT Documents and the scheduled NIT run wait up to 3 minutes** (since 30 Nov
+  2026): IREPS itself took longer than 45 seconds to answer them, so each of
+  their requests (this check included) may take up to 3 minutes before it fails
+  as "not responding" (`fetchSettings.nitTimeoutMs`, `withTimeLimit` in
+  `tender/tender-core.js`). Every other tender and correspondence request still
+  fails after 45 seconds; Negotiation and Counter Offer pages after 3 minutes.
+  While a My Messages or tender search waits, it keeps DocLink's IREPS form lock,
+  so other downloads in this browser wait too (3 minutes at most per request).
 
 A "login required" Bill Status error is not shown again when the panel is
 reopened. The user may have logged in since, so the live session check decides.
@@ -1238,9 +1251,11 @@ in My Messages (the earliest, when IREPS sent the message twice), as YYYY-MM-DD.
 - It describes the NIT without identifying it (`details` in `ecm-catalog.js`), so an NIT stored
   before the ECM had the property is still found. It gets the date when a later PDF of its tender
   is added to it (DocLink fills in what a document lacks); otherwise it keeps none.
-- The ECM property is `InvoiceCertificateSchema:publishedDate`, the name DocLink expects until the
-  ECM team confirms it. Run `node scripts/check-ecm-schema.mjs` on TEST and PROD before a build that
-  sends it: the ECM refuses every NIT that names a property it lacks ("No such property").
+- The ECM shows it as **Tender Published Date**: the date property
+  `InvoiceCertificateSchema:tenderPublishedDate` (the TEST schema and an NIT whose date was typed in
+  the ECM, 30/11/2026). Version 1.7.3 sent it as `publishedDate`, which the ECM does not have, so
+  NITs stored by 1.7.3 have no Tender Published Date. Run `node scripts/check-ecm-schema.mjs` on PROD
+  before a PROD build: the TEST schema has every property DocLink sends.
 
 **Where the tender date comes from.**
 
@@ -2242,7 +2257,7 @@ ships it off.
 
 | Name | Schedule type | What a run does (with the claim's date range) | Default timing (IST) |
 |---|---|---|---|
-| `NIT` | `tenderNit` | "NIT Documents" (automatic mode): My Messages in the range → each tender's NIT, attachments and its corrigenda. My Offer is left out (the ECM has no document type for it; the run says so once): download it from the panel | hourly, 10:30 … 18:30 |
+| `NIT` | `tenderNit` | "NIT Documents" (automatic mode): My Messages in the range → each tender's NIT, attachments and its corrigenda. My Offer is left out (the ECM has no document type for it; the run says so once): download it from the panel. Each IREPS request may take up to 3 minutes (section 5) | hourly, 10:30 … 18:30 |
 | `CounterOffer` | `tenderCounterOffer` | Counter Offer letters by Letter Date | hourly, 10:30 … 18:30 |
 | `LOA` | `tenderLoa` | Advance Acceptance (LOA) letters by Letter Date. Sends IREPS's own "LOA viewed" request first, as a manual LOA download does, with nobody clicking | hourly, 10:30 … 18:30 |
 | `Tabulation` | `tenderTabulations` | Financial and Commercial Tabulation of tenders closing in the range, from IREPS Search Tender one closing day at a time, as the panel's buttons (section 19; look-back 5 days at most, whatever the schedule says: `MAX_LOOKBACK` in `run-details.js`; a tabulation published later is caught by the waiting list). First the tenders of earlier dates still waiting for a tabulation, each by its Tender Number (section 19, the waiting list) | hourly, 10:30 … 18:30 |

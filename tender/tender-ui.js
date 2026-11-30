@@ -48,9 +48,21 @@ async function refreshAccount() {
 
 // ---------------------------------------------------------------- rendering
 
+/** A row's log lines, each once: a line that came N times (one per category it failed) reads "... (N times)". */
+export function logLines(text) {
+  const counts = new Map();
+  for (const line of String(text).split('\n').map((l) => l.trim()).filter(Boolean)) counts.set(line, (counts.get(line) || 0) + 1);
+  return [...counts].map(([line, n]) => (n > 1 ? `${line} (${n} times)` : line)).join('\n');
+}
+
+/**
+ * One entry of a run's log, shown as a card (.log-cards in popup.html): the label and its status, then the details and
+ * log lines under both. data-state colours the card's edge: ok, bad (failed) or muted (queued, nothing to do).
+ */
 function li(label, value, cls, title, reason) {
   const row = document.createElement('li');
   row.className = 'tender-row';
+  if (cls) row.dataset.state = cls.replace(/^tender-/, '');
   const a = document.createElement('span');
   a.textContent = label;
   const b = document.createElement('span');
@@ -60,8 +72,8 @@ function li(label, value, cls, title, reason) {
   row.append(a, b);
   if (reason) {
     const small = document.createElement('small');
-    small.textContent = reason;
-    a.append(small);
+    small.textContent = logLines(reason);
+    row.append(small);
   }
   return row;
 }

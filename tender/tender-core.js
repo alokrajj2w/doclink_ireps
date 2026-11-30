@@ -278,11 +278,40 @@ export function assertAllowedRequest(request) {
   if (r) throw new TenderError(r.code, r.message);
 }
 
-/** Authenticated request. `form` is an object / URLSearchParams (body for POST, query for GET). */
-export const fetchSettings = { timeoutMs: 45000, waitMs: 180000, waitRetryMs: 5000, waitRetryMaxMs: 60000, netRetryMs: [1000, 3000] };
+/**
+ * Authenticated request. `form` is an object / URLSearchParams (body for POST, query for GET).
+ * timeoutMs: how long one IREPS request may take before it fails as "IREPS is not responding"; nitTimeoutMs: the same
+ * for NIT Documents and the scheduled NIT run (withTimeLimit in tender-auto.js); waitMs: Negotiation / Counter Offer.
+ */
+export const fetchSettings = { timeoutMs: 45000, nitTimeoutMs: 180000, waitMs: 180000, waitRetryMs: 5000, waitRetryMaxMs: 60000, netRetryMs: [1000, 3000] };
 
 /** IREPS answers these while a page is still coming up (gateway / overloaded); worth waiting out. */
 export const STILL_OPENING = new Set([502, 503, 504]);
+
+/** The withTimeLimit() scopes running in this page, innermost last (a panel runs one tender job at a time: run-lock.js). */
+const scopedLimits = [];
+
+/**
+ * Run `fn` with `ms` as the time limit of each of its IREPS requests, instead of fetchSettings.timeoutMs. NIT Documents
+ * and the scheduled NIT run get fetchSettings.nitTimeoutMs (3 minutes; tender-auto.js): IREPS itself took longer than
+ * 45 seconds to answer them, and a limit keeps a page that never answers from holding the run (the user's decision,
+ * 30 Nov 2026). A request with its own deadline (`wait`) keeps it. Other requests of this page made meanwhile get `ms` too.
+ */
+export async function withTimeLimit(ms, fn) {
+  const scope = { ms };
+  scopedLimits.push(scope);
+  try {
+    return await fn();
+  } finally {
+    scopedLimits.splice(scopedLimits.indexOf(scope), 1);
+  }
+}
+
+/** The time limit of a request made now: the innermost withTimeLimit() scope's, else fetchSettings.timeoutMs. */
+const requestTimeLimit = () => (scopedLimits.length ? scopedLimits[scopedLimits.length - 1].ms : fetchSettings.timeoutMs);
+
+/** A time limit as the "not responding" message says it: "45 seconds", "3 minutes". */
+const limitText = (ms) => (ms >= 60000 ? `${+(ms / 60000).toFixed(1)} minute${ms === 60000 ? '' : 's'}` : `${ms / 1000} seconds`);
 
 /**
  * `wait` (Negotiation / Counter Offer): DocLink waits up to fetchSettings.waitMs (3 minutes) for IREPS to open
@@ -334,7 +363,7 @@ async function fetchRetryingNetwork(base, ref, opts) {
   }
 }
 
-async function irepsFetchOnce(base, ref, { method = 'GET', form = null, relativeTo, timeoutMs = fetchSettings.timeoutMs, trusted = false } = {}) {
+async function irepsFetchOnce(base, ref, { method = 'GET', form = null, relativeTo, timeoutMs = requestTimeLimit(), trusted = false } = {}) {
   let url = absUrl(base, ref, relativeTo);
   const params = form ? (form instanceof URLSearchParams ? form : new URLSearchParams(form)) : null;
   const init = { method, credentials: 'include', redirect: 'follow', headers: {} };
@@ -361,7 +390,7 @@ async function irepsFetchOnce(base, ref, { method = 'GET', form = null, relative
     res = await fetch(url, init);
     bytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {
-    if (ctl.signal.aborted) throw new TenderError('TIMEOUT', `Failed because IREPS is not responding (no answer within ${timeoutMs / 1000} seconds for ${new URL(url).pathname}).`);
+    if (ctl.signal.aborted) throw new TenderError('TIMEOUT', `Failed because IREPS is not responding (no answer within ${limitText(timeoutMs)} for ${new URL(url).pathname}).`);
     if (e instanceof TypeError) throw new TenderError('UNREACHABLE', `Failed because IREPS is not responding (could not reach ${new URL(url).pathname}).`);
     throw e;
   } finally {

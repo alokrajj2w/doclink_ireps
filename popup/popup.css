@@ -470,11 +470,13 @@ body {
 
 /* ------------------------------------------------------------------ result */
 
+/* a run's result: a card (white unless it says success / error / notice) */
 .result {
   margin-top: 12px;
   padding: 12px;
   border-radius: 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .result-success {
@@ -523,6 +525,32 @@ body {
   gap: 8px;
   margin-top: 8px;
   flex-wrap: wrap;
+}
+
+/* A run's log, one card per entry (a tender, a letter type): the edge says how it went (data-state) */
+.log-cards {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.log-cards:empty {
+  display: none;
+}
+.log-cards > li {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.log-cards > li[data-state="ok"] {
+  border-left-color: var(--success);
+}
+.log-cards > li[data-state="bad"] {
+  border-left-color: var(--danger);
 }
 
 /* ------------------------------------------------------------ instructions */
@@ -1654,14 +1682,20 @@ body[data-redownload="on"] .app-main > .save-to {
   list-style: none;
   margin: 0 0 10px;
   padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
+/* a schedule or a run: a card */
 .schedule-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 8px;
   align-items: center;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
   font-size: 13px;
 }
 .schedule-type {
@@ -1747,14 +1781,27 @@ body[data-redownload="on"] .app-main > .save-to {
 .schedule-log {
   margin-top: 4px;
 }
+/* a run log's lines (downloaded, not saved, the scheduler's events): one card, a line each */
 .schedule-events {
-  margin: 0;
-  padding-left: 16px;
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.schedule-events:empty {
+  display: none;
+}
 .schedule-events li {
-  margin: 3px 0;
+  margin: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.schedule-events li:last-child {
+  border-bottom: 0;
 }
 .schedule-event-error,
 .schedule-event-backend {

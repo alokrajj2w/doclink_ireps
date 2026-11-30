@@ -5,7 +5,7 @@
 // by Letter Date), Financial and Commercial Tabulation theirs (runTabulations, by Closing Date), and
 // correspondence comes from the Correspondence view.
 
-import { TenderError, log, norm } from './tender-core.js';
+import { TenderError, log, norm, withTimeLimit, fetchSettings } from './tender-core.js';
 import { runSteps, publicAccount } from './tender-workflows.js';
 import { beginJob, dayRange, openTender, recordManifest, downloadLettersByDate, downloadTabulationsByDate } from './tender-jobs.js';
 import { scanMessages, readMessageDetail, dmyOf } from './tender-messages.js';
@@ -48,10 +48,17 @@ export function windowsFor(dueDate, now = new Date()) {
 }
 
 /**
+ * NIT Documents and the scheduled NIT run. Each of their IREPS requests may take up to fetchSettings.nitTimeoutMs
+ * (3 minutes) instead of the usual 45 seconds, as IREPS itself took longer than 45 seconds to answer them (the user's
+ * decision, 30 Nov 2026).
  * @param from,to  Date objects (inclusive days) - message range AND the date range for the corrigenda
  * @param onEvent  progress events for the UI: {type:'discovered'|'tender', ...}
  */
-export async function runAutomatic({ from, to, onProgress = () => {}, onAccount = () => {}, onEvent = () => {} }) {
+export function runAutomatic(options) {
+  return withTimeLimit(fetchSettings.nitTimeoutMs, () => runNitDocuments(options));
+}
+
+async function runNitDocuments({ from, to, onProgress = () => {}, onAccount = () => {}, onEvent = () => {} }) {
   if (!(from instanceof Date) || !(to instanceof Date) || from > to) throw new TenderError('INPUT', 'Choose a valid From / To date.');
   const job = await beginJob({ onProgress, onAccount });
   const dates = dayRange(from, to);

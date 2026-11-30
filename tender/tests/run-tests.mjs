@@ -1345,8 +1345,9 @@ test('ECM direct, NIT Documents: the NIT document carries its published date, th
     assert.equal(r.tenders.length, 1, 'one tender: its NIT and corrigendum messages');
     assert.equal(r.tenders[0].categories.tenderPdf.status, 'DOWNLOADED');
     const nits = creates.filter((p) => p['InvoiceCertificateSchema:type'] === 'nit');
-    assert.deepEqual(nits.map((p) => [p['dc:title'], p['InvoiceCertificateSchema:publishedDate']]), [['P7 - NIT', iso(day(1))]], 'IREPS sent the NIT message twice: the day it first did, not the earlier corrigendum message\'s');
-    assert.deepEqual(Object.keys(nits[0]).filter((k) => k !== 'folder').sort(), ['InvoiceCertificateSchema:publishedDate', 'InvoiceCertificateSchema:tenderDate', 'InvoiceCertificateSchema:tenderNumber', 'InvoiceCertificateSchema:type', 'dc:title', 'file:content']);
+    // the ECM's "Tender Published Date" is tenderPublishedDate (TEST schema, 30/11/2026)
+    assert.deepEqual(nits.map((p) => [p['dc:title'], p['InvoiceCertificateSchema:tenderPublishedDate']]), [['P7 - NIT', iso(day(1))]], 'IREPS sent the NIT message twice: the day it first did, not the earlier corrigendum message\'s');
+    assert.deepEqual(Object.keys(nits[0]).filter((k) => k !== 'folder').sort(), ['InvoiceCertificateSchema:tenderDate', 'InvoiceCertificateSchema:tenderNumber', 'InvoiceCertificateSchema:tenderPublishedDate', 'InvoiceCertificateSchema:type', 'dc:title', 'file:content']);
     assert.deepEqual(attaches.map(([title]) => title), ['P7 - NIT'], 'the attachment goes into it');
     assert.equal(puts.length, 0, 'the document has the date from its first PDF');
   });
@@ -1361,7 +1362,7 @@ test('ECM direct, NIT Documents: an NIT document stored before the ECM had the p
     assert.equal(creates.length, 0, 'no second "P8 - NIT" document');
     assert.deepEqual(attaches.map(([title]) => title), ['P8 - NIT', 'P8 - NIT']);
     const t = TODAY();
-    assert.deepEqual(puts, [{ uid: 'old-1', 'InvoiceCertificateSchema:publishedDate': `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}` }], 'only what it lacked: the tender date it has stays');
+    assert.deepEqual(puts, [{ uid: 'old-1', 'InvoiceCertificateSchema:tenderPublishedDate': `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}` }], 'only what it lacked: the tender date it has stays');
   });
 });
 test('ECM direct: when IREPS serves the tender PDF last, it is still the main file of "<T> - NIT" (the attachments wait for it)', async () => {
@@ -1695,6 +1696,31 @@ test('P2c. While IREPS cannot be reached / answers 503, the Negotiation page is 
     assert.ok(progress.some((m) => /Waiting for IREPS to open the Negotiation page/.test(m)), progress.join('\n'));
     assert.ok(progress.some((m) => /Waiting for IREPS to open the Counter Offer page/.test(m)), progress.join('\n'));
   } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { waitRetryMs: 5000, waitRetryMaxMs: 60000 }); }
+});
+test('P2e. NIT Documents waits up to 3 minutes (nitTimeoutMs) for each IREPS answer, not the usual limit; a page slower than that fails on its own; after the run the usual limit applies again', async () => {
+  assert.deepEqual([core.fetchSettings.timeoutMs, core.fetchSettings.nitTimeoutMs], [45000, 180000]);
+  mk({ tenders: [futureT({ no: 'S1', nitId: '1', oid: '10', attachments: att('s1') })], messages: [nitMsg('S1')] });
+  const orig = server.handle.bind(server);
+  const path = (u) => new URL(u).pathname;
+  // the account check before the run and before each part of the tender: slower than the usual limit below, within the
+  // NIT limit; the attachment: slower than the NIT limit too
+  server.handle = async (m, u, b) => {
+    if (path(u) === '/epsn/home/showHome.do') await new Promise((r) => setTimeout(r, 250));
+    if (path(u) === '/ireps/upload/att/s1.pdf') await new Promise((r) => setTimeout(r, 1500));
+    return orig(m, u, b);
+  };
+  const shim = globalThis.fetch;
+  globalThis.fetch = abortableFetch(shim);
+  Object.assign(core.fetchSettings, { timeoutMs: 100, nitTimeoutMs: 600 });
+  try {
+    const r = await autoRun();
+    const t = r.tenders[0];
+    assert.equal(t.categories.tenderPdf.status, 'DOWNLOADED', JSON.stringify(t));
+    assert.ok(server.log.filter((l) => l.path === '/epsn/home/showHome.do').length >= 2, 'the slow account checks were made and waited for');
+    assert.equal(t.categories.attachments.status, 'FAILED', JSON.stringify(t.categories.attachments));
+    assert.match(JSON.stringify(t.categories.attachments), /not responding \(no answer within 0\.6 seconds for \/ireps\/upload\/att\/s1\.pdf\)/);
+    await assert.rejects(() => core.irepsFetch('https://www.ireps.gov.in', '/epsn/home/showHome.do'), (e) => e.code === 'TIMEOUT' && /within 0\.1 seconds/.test(e.message), 'outside the NIT run a request fails after the usual limit');
+  } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { timeoutMs: 45000, nitTimeoutMs: 180000 }); }
 });
 
 
@@ -2286,6 +2312,17 @@ async function clickRun($, id, { from, to } = {}) {
 }
 /** The rows of a result list: [label, value, value's class]. */
 const panelRows = ($, id) => [...$(id).children].map((li) => [li.children[0].firstChild?.textContent?.trim() || '', li.children[1].textContent, li.children[1].className]);
+test('Panel: each entry of a run\'s log is a card; its log lines sit under the number and status; a line repeated N times shows once, "(N times)"', () => withTenderPanel(async ($) => {
+  const ui = await import('../tender-ui.js');
+  assert.equal(ui.logLines('IREPS is not responding\nsaved locally\nIREPS is not responding\n\nIREPS is not responding'), 'IREPS is not responding (3 times)\nsaved locally');
+  assert.ok(['auto-discovered-rows', 'auto-review-rows', 'tender-result-rows'].every((id) => $(id).classList.contains('log-cards')), 'every run log list shows cards');
+  mk({ inbox: { MyNegotiation: [], MyCounterOffer: [], MyAdvanceAcceptanceLetter: [{ no: 'L1', oid: '9', letter: '77', date: new Date(NOW()) }] }, loaAck: 'Try Again' });
+  await clickRun($, 'btn-letter-loa');
+  const [summary, tender] = $('tender-result-rows').children;
+  assert.deepEqual([summary.dataset.state, tender.dataset.state], ['bad', 'bad'], 'a failed entry has the red edge');
+  assert.deepEqual([...tender.children].map((c) => c.tagName), ['SPAN', 'SPAN', 'SMALL'], 'number, status, then the log lines under both');
+  assert.ok(tender.lastElementChild.textContent.trim().length > 0, 'the failure says why');
+}));
 test('Panel (1.15): a letter or tabulation found but not downloaded reads "failed" in red, never "none for these dates" / "nothing new"; letters downloaded before say so', () => withTenderPanel(async ($) => {
   mk({ inbox: { MyNegotiation: [], MyCounterOffer: [], MyAdvanceAcceptanceLetter: [{ no: 'L1', oid: '9', letter: '77', date: new Date(NOW()) }] }, loaAck: 'Try Again' });
   await clickRun($, 'btn-letter-loa');

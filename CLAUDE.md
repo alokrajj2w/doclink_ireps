@@ -94,6 +94,7 @@ After code changes, reload DocLink in `chrome://extensions`.
   - Feature UIs are split into `popup/popup-*.js` modules. Shared helpers are in `popup/popup-common.js`, `utils/dates.js` and `asDescribedError` (`utils/messages.js`). `showView()` (popup.js) is the only view switch and also hides the tender views.
 - `tender/` is a separate feature that runs **inside the side panel itself**, not the service worker. It is loaded by `popup.html` via `tender/tender-ui.js` and `tender/pending-ui.js`, and it calls IREPS directly.
   - It has its own core (`tender-core.js`: fetch wrapper, errors, the write guard), account detection, ledger (`chrome.storage.local`), and workflows.
+  - Time limits: a tender / correspondence request fails as "IREPS not responding" after `fetchSettings.timeoutMs` (45 s); Negotiation and Counter Offer pages wait up to `waitMs` (3 minutes, `wait`). NIT Documents and the scheduled NIT run (`runAutomatic`) run inside `withTimeLimit(fetchSettings.nitTimeoutMs)`: each request may take up to 3 minutes, as IREPS itself took longer than 45 s to answer them (the user's decision, 30 Nov 2026: 3 minutes rather than no limit, to keep it controlled). Keep it so unless the user decides otherwise.
   - `tender/run-lock.js` allows one tender / correspondence run per panel. `startTenderJob` (`tender-account.js`) is the shared run start. `tender/view-common.js` holds what both tender views share. Tender logs go through `utils/logger.js` via `tender-core.js` `log()`.
   - Documents arrive two ways and both must keep working:
     - real files (PDF etc.) are kept as served;
@@ -136,7 +137,7 @@ After code changes, reload DocLink in `chrome://extensions`.
   - **Grouped kinds are direct-ECM only.** The gateway can't add attachments, so with `ecmBackendAws: true` they're refused and saved locally.
   - Corrigenda, NBSP, CO, CRP and the Commercial Tabulation (`vct`) stay one document per PDF.
   - Every tender document carries `tender_date` (the IREPS closing date). `vft` remains in the catalog, in step with the gateway, but is unused.
-  - An NIT also carries `published_date`, the day IREPS sent its NIT message (My Messages "Sent Date/Time"; `nitSentDate` in `tender/tender-auto.js`), as Wabtec asked on 27 Nov 2026 (the publish date is the sent date). It is a `details` field. `InvoiceCertificateSchema:publishedDate` is the expected name until the ECM team confirms it: `check-ecm-schema.mjs` must show it on TEST and PROD before a build ships it.
+  - An NIT also carries `published_date`, the day IREPS sent its NIT message (My Messages "Sent Date/Time"; `nitSentDate` in `tender/tender-auto.js`), as Wabtec asked on 27 Nov 2026 (the publish date is the sent date). It is a `details` field, sent as `InvoiceCertificateSchema:tenderPublishedDate` (a date; the ECM's "Tender Published Date", confirmed on the TEST schema on 30 Nov 2026; 1.7.3 sent the guessed `publishedDate`, which the ECM does not have). `check-ecm-schema.mjs` must show it on PROD before a PROD build ships it.
   - The client asked for the LOA fields and the correspondence tender date on 13 Nov 2026. The tech lead decided on 15 Nov 2026 that they ship without a setting. An LOA also carries:
     - `loi_number`, the number printed on the letter: `<Dept> / <Tender No> / <LetterId>`, e.g. `DAHOD / 61265711C / 1503282`;
     - `loi_date`, the LOA list row's Letter Date.

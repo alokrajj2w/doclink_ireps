@@ -27,7 +27,8 @@ export const TYPE_PROPERTY = "InvoiceCertificateSchema:type";
  * 03/11/2026), as the gateway's document_kinds.toml already lists them. The IC's Customer PO
  * Serial Number and Passed Quantity were added to the ECM on 16/11/2026: customerPOSrNumber is
  * the name the spec gives the new PO serial column (sheet "Meta data from ECM Bill upload"),
- * passedQuantity the ECM form's label. `node scripts/check-ecm-schema.mjs` checks every
+ * passedQuantity the ECM form's label. The TEST schema read on 30/11/2026 has every property
+ * here, tenderPublishedDate included. `node scripts/check-ecm-schema.mjs` checks every
  * property here against the live schema.
  */
 export const ECM_FIELDS = Object.freeze({
@@ -42,9 +43,9 @@ export const ECM_FIELDS = Object.freeze({
   tender_number: "InvoiceCertificateSchema:tenderNumber",
   tender_date: "InvoiceCertificateSchema:tenderDate",
   // An NIT's published date: the day IREPS sent its NIT message (Wabtec, 27/11/2026: the publish date is the
-  // message's sent date). The ECM team is adding the property (26/11/2026 meeting); publishedDate is the name
-  // DocLink expects until they confirm it: node scripts/check-ecm-schema.mjs must show it before a build sends it.
-  published_date: "InvoiceCertificateSchema:publishedDate",
+  // message's sent date). The ECM shows it as "Tender Published Date": the date property tenderPublishedDate
+  // (TEST schema and an NIT filled in by hand, 30/11/2026). 1.7.3 sent "publishedDate", which the ECM does not have.
+  published_date: "InvoiceCertificateSchema:tenderPublishedDate",
   loi_number: "InvoiceCertificateSchema:loiNumber",
   loi_date: "InvoiceCertificateSchema:loiDate"
 });

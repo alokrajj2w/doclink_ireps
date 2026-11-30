@@ -476,7 +476,7 @@ export async function runEcmDirectTests({ test, assert, eq }) {
     assert(!lookup.query.includes("file:content/name") && !lookup.query.includes("tenderDate") && lookup.query.endsWith("ORDER BY dc:created ASC"), `found by type, folder, title and tender number, oldest first: ${lookup.query}`);
     // an NIT's published date describes it without identifying it: never looked up, so an NIT stored before the ECM had it still matches
     const dated = { tender_number: "T-1", tender_date: "2026-11-09", published_date: "2026-11-25" };
-    assert(!groupDocumentQuery({ kind: "nit", folderUid: "f", title: "T-1 - NIT", values: dated }).includes("publishedDate"), "the published date is not in the lookup");
+    assert(!/publisheddate/i.test(groupDocumentQuery({ kind: "nit", folderUid: "f", title: "T-1 - NIT", values: dated })), "the published date (tenderPublishedDate) is not in the lookup");
     eq(JSON.stringify(matchFields("nit", dated)), JSON.stringify({ tender_number: "T-1", tender_date: "2026-11-09" }));
 
     fresh();
