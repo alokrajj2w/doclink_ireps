@@ -255,6 +255,8 @@ async function runByDate(what, task, render, button) {
   $('tender-error').hidden = true;
   $('tender-result').hidden = true;
   $('auto-discovered').hidden = true;
+  // "Retry failed" runs NIT Documents again: left from an earlier NIT run, it must not sit under this run's error
+  $('btn-auto-retry').hidden = true;
   if (isPanelBusy('tender')) {
     $('tender-error-message').textContent = PANEL_BUSY_MSG;
     $('tender-error').hidden = false;

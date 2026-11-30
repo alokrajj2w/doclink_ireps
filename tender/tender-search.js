@@ -4,12 +4,12 @@
 
 import {
   TenderError, log, norm,
-  irepsFetch, assertSession, parseHtml, formParams, findForm, elementActions, qparam,
+  irepsFetch, assertSession, parseHtml, formParams, findForm, elementActions, qparam, SEARCH_TENDER_PATH,
 } from './tender-core.js';
 import { describeError } from '../utils/messages.js';
 import { withIrepsFormLock } from '../services/ireps-form-lock.js';
 
-export const SEARCH_PATH = '/epsn/search/advancedSearch.do';
+export const SEARCH_PATH = SEARCH_TENDER_PATH;
 
 const DAY = 86400000;
 const pad2 = (n) => String(n).padStart(2, '0');

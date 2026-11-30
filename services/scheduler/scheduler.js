@@ -24,7 +24,7 @@
  */
 
 import { SCHEDULE_TYPES, SCHEDULE_TYPE_LABEL } from "./schedule-types.js";
-import { scheduledSearch, fitResult, limitedParams, caughtUpParams, lastSuccessAfter, catchesUp, MAX_LOOKBACK, CATCH_UP_RETRIES } from "./run-details.js";
+import { scheduledSearch, fitResult, lookbackParams, caughtUpParams, lastSuccessAfter, catchesUp, ALWAYS_LOOKBACK, CATCH_UP_RETRIES } from "./run-details.js";
 import { runDay } from "./run-log.js";
 import { describeError } from "../../utils/messages.js";
 import { logger } from "../../utils/logger.js";
@@ -395,11 +395,11 @@ export function createScheduler(deps) {
         const answer = await deps.api.claim({ slotId: slot.id, claimId, account });
         const period = slot.period && slot.period !== "day" ? ` ${slot.period}` : "";
         logger.info(`Scheduler: claimed ${slot.doc_type} for ${slot.slot_date}${period} (account ${account})`);
-        // Tabulations search 5 days at most, whatever the schedule's look-back (run-details.js MAX_LOOKBACK)
+        // Tabulations always search the last 5 days, whatever the schedule's look-back (run-details.js ALWAYS_LOOKBACK)
         const asked = answer.params || {};
-        const limited = limitedParams(slot.doc_type, asked);
-        if (limited.dateFrom !== asked.dateFrom) logger.info(`Scheduler: ${slot.doc_type} searches ${MAX_LOOKBACK[slot.doc_type]} days at most: ${limited.dateFrom} - ${limited.dateTo} (the schedule's look-back gave ${asked.dateFrom})`);
-        return { slot, claimId, ...(await withCatchUp(slot, limited, account)) };
+        const set = lookbackParams(slot.doc_type, asked);
+        if (set.dateFrom !== asked.dateFrom) logger.info(`Scheduler: ${slot.doc_type} always searches the last ${ALWAYS_LOOKBACK[slot.doc_type]} days: ${set.dateFrom} - ${set.dateTo} (the schedule's look-back gave ${asked.dateFrom})`);
+        return { slot, claimId, ...(await withCatchUp(slot, set, account)) };
       } catch (error) {
         const code = error && error.code;
         if (NEXT_SLOT.has(code)) continue;

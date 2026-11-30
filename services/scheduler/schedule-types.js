@@ -36,14 +36,17 @@ export const SCHEDULE_DESTINATION = Object.freeze({
 const ONCE_A_MORNING = Object.freeze({ window_start: "09:00", window_end: "10:00", check_every_minutes: 10, repeat_every_minutes: null });
 const HOURLY = Object.freeze({ window_start: "09:00", window_end: "18:00", check_every_minutes: 15, repeat_every_minutes: 60 });
 const TENDER_HOURLY = Object.freeze({ window_start: "10:30", window_end: "18:30", check_every_minutes: 15, repeat_every_minutes: 60 });
+const NIT_EVERY_3_HOURS = Object.freeze({ window_start: "10:30", window_end: "18:30", check_every_minutes: 15, repeat_every_minutes: 180 });
 const NEGOTIATION = Object.freeze({ window_start: "12:30", window_end: "18:30", check_every_minutes: 30, repeat_every_minutes: 180 });
 
 /**
- * A new schedule's timing, as the Recon Engine makes it (schedules.py TIMING_DEFAULT): the exports
- * once between 09:00 and 10:00 IST, checked every 10 minutes until done; the PDFs every hour from
- * 09:00 to 18:00 (runs start at 09:00, 10:00 ... 18:00, window_end included), each run fetching what
- * is new, retried every 15 minutes within its hour; the tender documents every hour from 10:30 to
- * 18:30, except Negotiation (its IREPS pages are very slow): 12:30, 15:30 and 18:30.
+ * A new schedule's timing, as the Schedule view adds it (it sends every field): the exports once
+ * between 09:00 and 10:00 IST, checked every 10 minutes until done; the PDFs every hour from 09:00 to
+ * 18:00 (runs start at 09:00, 10:00 ... 18:00, window_end included), each run fetching what is new,
+ * retried every 15 minutes within its hour; the tender documents every hour from 10:30 to 18:30, except
+ * NIT, every 3 hours in the same window (10:30, 13:30, 16:30; the user's decision, 30 Nov 2026), and
+ * Negotiation (its IREPS pages are very slow): 12:30, 15:30 and 18:30. Apart from NIT, as the Recon
+ * Engine makes it (schedules.py TIMING_DEFAULT). A schedule already saved keeps its own timing.
  * repeat_every_minutes null = once a day.
  */
 export const SCHEDULE_DEFAULT_TIMING = Object.freeze({
@@ -55,6 +58,7 @@ export const SCHEDULE_DEFAULT_TIMING = Object.freeze({
   icDate: HOURLY,
   icNotifications: HOURLY,
   ...Object.fromEntries(TENDER_SCHEDULE_TYPES.map((t) => [t, TENDER_HOURLY])),
+  tenderNit: NIT_EVERY_3_HOURS,
   tenderNegotiation: NEGOTIATION
 });
 

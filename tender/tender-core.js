@@ -280,10 +280,14 @@ export function assertAllowedRequest(request) {
 
 /**
  * Authenticated request. `form` is an object / URLSearchParams (body for POST, query for GET).
- * timeoutMs: how long one IREPS request may take before it fails as "IREPS is not responding"; nitTimeoutMs: the same
- * for NIT Documents and the scheduled NIT run (withTimeLimit in tender-auto.js); waitMs: Negotiation / Counter Offer.
+ * timeoutMs: how long one IREPS request may take before it fails as "IREPS is not responding"; longTimeoutMs: the same
+ * for NIT Documents, the Financial / Commercial Tabulation runs (manual and scheduled; withTimeLimit in tender-auto.js)
+ * and every IREPS Search Tender request (requestTimeLimit); waitMs: Negotiation / Counter Offer.
  */
-export const fetchSettings = { timeoutMs: 45000, nitTimeoutMs: 180000, waitMs: 180000, waitRetryMs: 5000, waitRetryMaxMs: 60000, netRetryMs: [1000, 3000] };
+export const fetchSettings = { timeoutMs: 45000, longTimeoutMs: 180000, waitMs: 180000, waitRetryMs: 5000, waitRetryMaxMs: 60000, netRetryMs: [1000, 3000] };
+
+/** IREPS Search Tender: its form, each search and each result page are requests to this path (tender-search.js). */
+export const SEARCH_TENDER_PATH = '/epsn/search/advancedSearch.do';
 
 /** IREPS answers these while a page is still coming up (gateway / overloaded); worth waiting out. */
 export const STILL_OPENING = new Set([502, 503, 504]);
@@ -293,9 +297,10 @@ const scopedLimits = [];
 
 /**
  * Run `fn` with `ms` as the time limit of each of its IREPS requests, instead of fetchSettings.timeoutMs. NIT Documents
- * and the scheduled NIT run get fetchSettings.nitTimeoutMs (3 minutes; tender-auto.js): IREPS itself took longer than
- * 45 seconds to answer them, and a limit keeps a page that never answers from holding the run (the user's decision,
- * 30 Nov 2026). A request with its own deadline (`wait`) keeps it. Other requests of this page made meanwhile get `ms` too.
+ * and the Financial / Commercial Tabulation runs, manual and scheduled, get fetchSettings.longTimeoutMs (3 minutes;
+ * tender-auto.js): IREPS itself took longer than 45 seconds to answer them, and a limit keeps a page that never answers
+ * from holding the run (the user's decisions, 30 Nov 2026). A request with its own deadline (`wait`) keeps it. Other
+ * requests of this page made meanwhile get `ms` too.
  */
 export async function withTimeLimit(ms, fn) {
   const scope = { ms };
@@ -307,8 +312,16 @@ export async function withTimeLimit(ms, fn) {
   }
 }
 
-/** The time limit of a request made now: the innermost withTimeLimit() scope's, else fetchSettings.timeoutMs. */
-const requestTimeLimit = () => (scopedLimits.length ? scopedLimits[scopedLimits.length - 1].ms : fetchSettings.timeoutMs);
+/**
+ * The time limit of a request to `url` made now: the innermost withTimeLimit() scope's, else fetchSettings.timeoutMs.
+ * A request to IREPS Search Tender gets fetchSettings.longTimeoutMs at least, whichever run makes it (the letter runs
+ * search it for a tender's closing date): Search Tender often took longer than 45 seconds (the user's decision,
+ * 30 Nov 2026).
+ */
+function requestTimeLimit(url) {
+  const ms = scopedLimits.length ? scopedLimits[scopedLimits.length - 1].ms : fetchSettings.timeoutMs;
+  return ms > 0 && new URL(url).pathname.toLowerCase() === SEARCH_TENDER_PATH.toLowerCase() ? Math.max(ms, fetchSettings.longTimeoutMs) : ms;
+}
 
 /** A time limit as the "not responding" message says it: "45 seconds", "3 minutes". */
 const limitText = (ms) => (ms >= 60000 ? `${+(ms / 60000).toFixed(1)} minute${ms === 60000 ? '' : 's'}` : `${ms / 1000} seconds`);
@@ -363,7 +376,7 @@ async function fetchRetryingNetwork(base, ref, opts) {
   }
 }
 
-async function irepsFetchOnce(base, ref, { method = 'GET', form = null, relativeTo, timeoutMs = requestTimeLimit(), trusted = false } = {}) {
+async function irepsFetchOnce(base, ref, { method = 'GET', form = null, relativeTo, timeoutMs: ownLimit, trusted = false } = {}) {
   let url = absUrl(base, ref, relativeTo);
   const params = form ? (form instanceof URLSearchParams ? form : new URLSearchParams(form)) : null;
   const init = { method, credentials: 'include', redirect: 'follow', headers: {} };
@@ -381,6 +394,7 @@ async function irepsFetchOnce(base, ref, { method = 'GET', form = null, relative
   // body (trusted: a file linked from inside an allowed Financial / Commercial Tabulation response)
   assertAllowedRequest({ method, url, body: init.body ?? null, trusted });
   // A portal page that never answers must not stall the whole run: give up after timeoutMs (0 = wait as long as it takes).
+  const timeoutMs = ownLimit ?? requestTimeLimit(url);
   const ctl = new AbortController();
   init.signal = ctl.signal;
   const timer = timeoutMs > 0 ? setTimeout(() => ctl.abort(), timeoutMs) : null;

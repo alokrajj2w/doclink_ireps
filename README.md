@@ -44,7 +44,8 @@ account's unit (Hosur 833, Rohtak 60828) - see sections 15 and 16.
   from the Correspondence view. A letter or tabulation found but not
   downloaded reads "failed" (red), one downloaded before "already downloaded";
   "none for these dates" only when IREPS lists none. A NIT message IREPS does
-  not open is a failed row, opened again by **Retry failed**. A run's log
+  not open is a failed row, opened again by **Retry failed** (it runs NIT
+  Documents again, so a letter or tabulation run hides it when it starts). A run's log
   (the tenders found, the result) shows one card per entry since 1.7.5: the
   tender number and its status, then its details and log lines; the card's left
   edge is green (done), red (failed) or grey. A document's line starts with its
@@ -309,12 +310,16 @@ export's search, only while the download log is on; since 30 Nov 2026)
   * In a run, only the part that needed the check fails.
   * The scheduler gives the slot back and asks again at its next check,
     instead of waiting for a new IREPS page load.
-* **NIT Documents and the scheduled NIT run wait up to 3 minutes** (since 30 Nov
-  2026): IREPS itself took longer than 45 seconds to answer them, so each of
-  their requests (this check included) may take up to 3 minutes before it fails
-  as "not responding" (`fetchSettings.nitTimeoutMs`, `withTimeLimit` in
-  `tender/tender-core.js`). Every other tender and correspondence request still
-  fails after 45 seconds; Negotiation and Counter Offer pages after 3 minutes.
+* **NIT Documents, the Financial and Commercial Tabulations and every Search
+  Tender request wait up to 3 minutes** (since 30 Nov 2026): IREPS itself took
+  longer than 45 seconds to answer them. NIT Documents and the tabulation runs,
+  manual and scheduled, give each of their requests (this check included) up to
+  3 minutes before it fails as "not responding"; so does any request to IREPS
+  Search Tender, whichever run sends it (a letter run looking up a tender's
+  closing date for the ECM) (`fetchSettings.longTimeoutMs`, `withTimeLimit` and
+  `requestTimeLimit` in `tender/tender-core.js`). Every other tender and
+  correspondence request still fails after 45 seconds; Negotiation and Counter
+  Offer pages after 3 minutes.
   While a My Messages or tender search waits, it keeps DocLink's IREPS form lock,
   so other downloads in this browser wait too (3 minutes at most per request).
 
@@ -1265,7 +1270,7 @@ in My Messages (the earliest, when IREPS sent the message twice), as YYYY-MM-DD.
 |---|---|
 | NIT and corrigendum | The tender search row's "Due Date/Time"; when the search gives none, the NIT message's "due on" date. |
 | Financial and Commercial Tabulation | The Search Tender row's "Due Date/Time" (one tender found through Closed Tenders: that row's "Closing Date/Time"). |
-| Negotiation, Counter Offer and LOA | A tender search by tender number, once per tender in a run. A search IREPS does not answer is tried once more; if it still gets no answer, the letter is saved without the tender date and the result says so (the next letter of that tender searches again). |
+| Negotiation, Counter Offer and LOA | A tender search by tender number, once per tender in a run; each of its requests may take up to 3 minutes (section 5). A search IREPS does not answer is tried once more; if it still gets no answer, the letter is saved without the tender date and the result says so (the next letter of that tender searches again). |
 
 Railways reuse tender numbers: 10263703 is both a N F RLY and an EAST CENTRAL RLY tender. When
 the search shows a number more than once, DocLink takes:
@@ -1741,7 +1746,14 @@ So:
   add "Waiting from earlier dates" (`downloadTabulationsByDate`,
   `tender/tender-jobs.js`; `runTabulations`, `tender/tender-auto.js`).
 * **Scheduled.** The `tenderTabulations` schedule (section 23) runs the same
-  `downloadTabulationsByDate`, for both tabulations, waiting list included.
+  `downloadTabulationsByDate`, for both tabulations, waiting list included
+  (`runScheduledTabulations`, `tender/tender-auto.js`). It always searches the
+  last 5 closing days, whatever the schedule's look-back, and further back only
+  from an older last successful run (section 23).
+* **Time limit.** Each IREPS request of a tabulation run, manual or scheduled,
+  may take up to 3 minutes before it fails as "not responding": the account
+  checks, the Search Tender form, each search and each result page (section 5).
+  One that still gets no answer stops the run, as before.
 * **Single tender.** `downloadTenderDocuments` has the two categories
   `financialTabulation` / `commercialTabulation`: from the tender's search row,
   else from its Closed Tenders row (one scan, closing date ± 1 day;
@@ -2047,7 +2059,8 @@ schedule starts with these timings:
 Admins (`doclink.schedule.manage`) edit them in the panel's **Scheduled downloads** view (clock icon in the
 header). Each type is a box like the panel's other option boxes, its title line showing the timing ("09:00-10:00 ·
 once a day") or "Off" / "Not scheduled"; opened, it holds On / Off, From and To (hour and minute dropdowns, IST),
-Runs, Retry, Look back (a fixed "Last 90 days" for Bill Status, CRN and R-NOTE) and the days, with **Save** and
+Runs, Retry, Look back (a fixed "Last 90 days" for Bill Status, CRN and R-NOTE, and "Last 5 closing days" for
+Tabulations) and the days, with **Save** and
 **Delete** (or **Add schedule**). A new schedule can be added only for a type this DocLink runs
 (tender types only with `schedular_phase2` on), and an existing schedule of any type stays editable. The view is
 drawn again whenever the scheduler's state changes (every few minutes while downloads run); a box with changes
@@ -2178,7 +2191,9 @@ the next one searches the look-back again (`caughtUpParams` in `services/schedul
   again and retry those documents. Then it moves on, so a file that never downloads cannot keep every run searching
   the whole gap; the document stays listed as not saved, as before. A run within its look-back moves the day on even
   with documents not saved: the next run's look-back searches them again anyway. A stored day never moves back.
-* The catch-up goes back 7 days at most (`CATCH_UP_DAYS`; Tabulations stay within their 5 days). Days further
+* The catch-up goes back 7 days at most (`CATCH_UP_DAYS`), Tabulations too: they always search their last 5
+  closing days (`ALWAYS_LOOKBACK`, since 30 Nov 2026), and further back only when their last successful run is
+  older than that. Days further
   back are named in the run's range and noted in the run log ("ICs by IC date: 18/11/2026 - 22/11/2026 not
   searched. ..."), to download by hand.
 * It applies to MA, POs by PO date, ICs by IC date and the tender types with a date range. Bill Status, CRN and
@@ -2259,14 +2274,16 @@ ships it off.
 
 | Name | Schedule type | What a run does (with the claim's date range) | Default timing (IST) |
 |---|---|---|---|
-| `NIT` | `tenderNit` | "NIT Documents" (automatic mode): My Messages in the range → each tender's NIT, attachments and its corrigenda. My Offer is left out (the ECM has no document type for it; the run says so once): download it from the panel. Each IREPS request may take up to 3 minutes (section 5) | hourly, 10:30 … 18:30 |
+| `NIT` | `tenderNit` | "NIT Documents" (automatic mode): My Messages in the range → each tender's NIT, attachments and its corrigenda. My Offer is left out (the ECM has no document type for it; the run says so once): download it from the panel. Each IREPS request may take up to 3 minutes (section 5) | every 3 hours: 10:30, 13:30, 16:30 (since 30 Nov 2026) |
 | `CounterOffer` | `tenderCounterOffer` | Counter Offer letters by Letter Date | hourly, 10:30 … 18:30 |
 | `LOA` | `tenderLoa` | Advance Acceptance (LOA) letters by Letter Date. Sends IREPS's own "LOA viewed" request first, as a manual LOA download does, with nobody clicking | hourly, 10:30 … 18:30 |
-| `Tabulation` | `tenderTabulations` | Financial and Commercial Tabulation of tenders closing in the range, from IREPS Search Tender one closing day at a time, as the panel's buttons (section 19; look-back 5 days at most, whatever the schedule says: `MAX_LOOKBACK` in `run-details.js`; a tabulation published later is caught by the waiting list). First the tenders of earlier dates still waiting for a tabulation, each by its Tender Number (section 19, the waiting list) | hourly, 10:30 … 18:30 |
+| `Tabulation` | `tenderTabulations` | Financial and Commercial Tabulation of tenders closing in the range, from IREPS Search Tender one closing day at a time, as the panel's buttons (section 19; always the last 5 closing days, whatever the schedule says: `ALWAYS_LOOKBACK` in `run-details.js`; further back only from an older last successful run, 7 days at most; a tabulation published later is caught by the waiting list). First the tenders of earlier dates still waiting for a tabulation, each by its Tender Number (section 19, the waiting list). Each IREPS request may take up to 3 minutes (section 5) | hourly, 10:30 … 18:30 |
 | `Correspondence` | `tenderCorrespondence` | Every letter IREPS lists as pending (no date range) | hourly, 10:30 … 18:30 |
 | `Negotiation` | `tenderNegotiation` | Negotiation letters by Letter Date. Its own schedule because IREPS opens these pages very slowly | 12:30, 15:30, 18:30 (retry every 30 min) |
 
-Every hourly run is retried every 15 minutes within its hour; the 18:30 run is the last. Each run fetches only
+Every hourly run is retried every 15 minutes within its hour; the 18:30 run is the last. The NIT run is retried
+every 15 minutes within its 3 hours; 16:30 is its last. These are the timings a new schedule gets: a schedule
+already saved keeps its own until an admin changes it in the Schedule view (Runs). Each run fetches only
 what is new: the reservations skip every document anyone saved for the account.
 
 **Where it runs.** The tender code needs a page (it reads IREPS pages with `DOMParser` and prints letters with

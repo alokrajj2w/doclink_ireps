@@ -48,14 +48,14 @@ export function windowsFor(dueDate, now = new Date()) {
 }
 
 /**
- * NIT Documents and the scheduled NIT run. Each of their IREPS requests may take up to fetchSettings.nitTimeoutMs
+ * NIT Documents and the scheduled NIT run. Each of their IREPS requests may take up to fetchSettings.longTimeoutMs
  * (3 minutes) instead of the usual 45 seconds, as IREPS itself took longer than 45 seconds to answer them (the user's
  * decision, 30 Nov 2026).
  * @param from,to  Date objects (inclusive days) - message range AND the date range for the corrigenda
  * @param onEvent  progress events for the UI: {type:'discovered'|'tender', ...}
  */
 export function runAutomatic(options) {
-  return withTimeLimit(fetchSettings.nitTimeoutMs, () => runNitDocuments(options));
+  return withTimeLimit(fetchSettings.longTimeoutMs, () => runNitDocuments(options));
 }
 
 async function runNitDocuments({ from, to, onProgress = () => {}, onAccount = () => {}, onEvent = () => {} }) {
@@ -205,12 +205,32 @@ export async function runLetterType({ status, from, to, tenderNo = '', onProgres
 /**
  * Financial or Commercial Tabulation of the tenders CLOSING on the selected dates (IREPS Search Tender),
  * optionally for one Tender Number. Only the published tabulation is downloaded - nothing is changed.
+ * Each IREPS request may take up to fetchSettings.longTimeoutMs (3 minutes), as for NIT Documents: IREPS Search Tender
+ * took longer than 45 seconds to answer (the user's decision, 30 Nov 2026).
  * @param pdfType  'financialTabulation' | 'commercialTabulation'
  */
-export async function runTabulations({ pdfType, from, to, tenderNo = '', onProgress = () => {}, onAccount = () => {} }) {
+export function runTabulations(options) {
+  return withTimeLimit(fetchSettings.longTimeoutMs, () => tabulationsOfDates(options));
+}
+
+async function tabulationsOfDates({ pdfType, from, to, tenderNo = '', onProgress = () => {}, onAccount = () => {} }) {
   if (!(from instanceof Date) || !(to instanceof Date) || from > to) throw new TenderError('INPUT', 'Choose a valid From / To date.');
   const job = await beginJob({ onProgress, onAccount });
   const tabulations = await downloadTabulationsByDate({ job, from, to, pdfTypes: [pdfType], tenderNo, onProgress });
   await job.ledger.save();
   return { range: tabulations.range, tabulations };
+}
+
+/**
+ * The scheduled Tabulations run (tender/schedule-runner.js): both tabulations of the tenders closing in the claim's
+ * range, the waiting list first, with the same 3-minute limit for each IREPS request as the panel's buttons.
+ * @param {{ from: Date, to: Date, onProgress?: Function, onAccount?: Function, now?: number }} r
+ */
+export function runScheduledTabulations(r) {
+  return withTimeLimit(fetchSettings.longTimeoutMs, async () => {
+    const job = await beginJob(r);
+    const tabulations = await downloadTabulationsByDate({ ...r, job });
+    await job.ledger.save();
+    return { tabulations };
+  });
 }

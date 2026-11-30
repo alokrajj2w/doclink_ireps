@@ -1697,8 +1697,8 @@ test('P2c. While IREPS cannot be reached / answers 503, the Negotiation page is 
     assert.ok(progress.some((m) => /Waiting for IREPS to open the Counter Offer page/.test(m)), progress.join('\n'));
   } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { waitRetryMs: 5000, waitRetryMaxMs: 60000 }); }
 });
-test('P2e. NIT Documents waits up to 3 minutes (nitTimeoutMs) for each IREPS answer, not the usual limit; a page slower than that fails on its own; after the run the usual limit applies again', async () => {
-  assert.deepEqual([core.fetchSettings.timeoutMs, core.fetchSettings.nitTimeoutMs], [45000, 180000]);
+test('P2e. NIT Documents waits up to 3 minutes (longTimeoutMs) for each IREPS answer, not the usual limit; a page slower than that fails on its own; after the run the usual limit applies again', async () => {
+  assert.deepEqual([core.fetchSettings.timeoutMs, core.fetchSettings.longTimeoutMs], [45000, 180000]);
   mk({ tenders: [futureT({ no: 'S1', nitId: '1', oid: '10', attachments: att('s1') })], messages: [nitMsg('S1')] });
   const orig = server.handle.bind(server);
   const path = (u) => new URL(u).pathname;
@@ -1711,7 +1711,7 @@ test('P2e. NIT Documents waits up to 3 minutes (nitTimeoutMs) for each IREPS ans
   };
   const shim = globalThis.fetch;
   globalThis.fetch = abortableFetch(shim);
-  Object.assign(core.fetchSettings, { timeoutMs: 100, nitTimeoutMs: 600 });
+  Object.assign(core.fetchSettings, { timeoutMs: 100, longTimeoutMs: 600 });
   try {
     const r = await autoRun();
     const t = r.tenders[0];
@@ -1720,7 +1720,7 @@ test('P2e. NIT Documents waits up to 3 minutes (nitTimeoutMs) for each IREPS ans
     assert.equal(t.categories.attachments.status, 'FAILED', JSON.stringify(t.categories.attachments));
     assert.match(JSON.stringify(t.categories.attachments), /not responding \(no answer within 0\.6 seconds for \/ireps\/upload\/att\/s1\.pdf\)/);
     await assert.rejects(() => core.irepsFetch('https://www.ireps.gov.in', '/epsn/home/showHome.do'), (e) => e.code === 'TIMEOUT' && /within 0\.1 seconds/.test(e.message), 'outside the NIT run a request fails after the usual limit');
-  } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { timeoutMs: 45000, nitTimeoutMs: 180000 }); }
+  } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { timeoutMs: 45000, longTimeoutMs: 180000 }); }
 });
 
 
@@ -2370,6 +2370,16 @@ test('Panel (1.15): a letter or tabulation found but not downloaded reads "faile
   rows = panelRows($, 'auto-discovered-rows');
   assert.equal(rows.length, 2, JSON.stringify(rows));
   assert.ok(rows.every((r) => r[0] === '10263703' && r[2] === 'tender-ok'), JSON.stringify(rows));
+}));
+test('Panel: "Retry failed" runs NIT Documents again, so a tabulation or letter run that starts hides it: a tabulation run that fails does not offer it under its error', () => withTenderPanel(async ($) => {
+  mk({ tenders: [futureT({ no: 'M1', nitId: '1', oid: '10' })], messages: [nitMsg('M1')] });
+  intercept((m, u) => u.includes('ViewMessageDetailAction.do'), () => ({ status: 503, type: 'text/html', bytes: enc8('<html><body>Service Unavailable</body></html>') }));
+  await clickRun($, 'btn-auto-run');
+  assert.equal($('btn-auto-retry').hidden, false, 'the NIT run offers Retry failed');
+  mk({ loggedIn: false });
+  await clickRun($, 'btn-tab-financial', { from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.equal($('tender-error').hidden, false, 'the tabulation run failed');
+  assert.equal($('btn-auto-retry').hidden, true, 'no Retry failed under its error');
 }));
 test('H4: NIT Documents - a first My Messages page that is not the inbox is an error; a later one keeps the messages read and says so', async () => {
   const notInbox = (n) => intercept((m, u, b) => b.get('listType') === 'MyMsg' && b.get('pageNo') === String(n), html200('Error', 'Please try again later.'));
@@ -3024,6 +3034,59 @@ const tabulationRun = (from, to) => async () => {
   const job = await jobs.beginJob({});
   return { tabulations: await jobs.downloadTabulationsByDate({ from, to, job }) };
 };
+test('P2f. Financial / Commercial Tabulation, manual and scheduled, waits up to 3 minutes (longTimeoutMs) for each IREPS answer: the account checks and every Search Tender page; a page slower than that stops the run as not responding', async () => {
+  const path = (u) => new URL(u).pathname;
+  const slow = { '/epsn/home/showHome.do': 250, '/epsn/search/advancedSearch.do': 250 };
+  const slowed = () => {
+    const orig = server.handle.bind(server);
+    server.handle = async (m, u, b) => {
+      if (slow[path(u)]) await new Promise((r) => setTimeout(r, slow[path(u)]));
+      return orig(m, u, b);
+    };
+  };
+  const shim = globalThis.fetch;
+  globalThis.fetch = abortableFetch(shim);
+  Object.assign(core.fetchSettings, { timeoutMs: 100, longTimeoutMs: 600 });
+  const day = new Date(2026, 9, 20);
+  try {
+    mk({ tenders: [bid('42263731')] });
+    slowed();
+    const manual = await auto.runTabulations({ pdfType: 'financialTabulation', from: day, to: day });
+    assert.equal(manual.tabulations.tenders[0].categories.financialTabulation.status, 'DOWNLOADED', JSON.stringify(manual.tabulations));
+    mk({ tenders: [bid('42263731')] });
+    slowed();
+    const scheduled = await scheduledOutcome(() => auto.runScheduledTabulations({ from: day, to: day }));
+    const cats = scheduled.result?.tabulations.tenders[0].categories || {};
+    assert.deepEqual([scheduled.error, cats.financialTabulation?.status, cats.commercialTabulation?.status], [null, 'DOWNLOADED', 'DOWNLOADED'], JSON.stringify(scheduled.error || scheduled.result));
+    // a Search Tender page slower than the limit (here 0.6 s) stops the run as IREPS not responding
+    mk({ tenders: [bid('42263731')] });
+    slow['/epsn/search/advancedSearch.do'] = 1500;
+    slowed();
+    await assert.rejects(() => auto.runTabulations({ pdfType: 'commercialTabulation', from: day, to: day }), (e) => /not responding \(no answer within 0\.6 seconds for \/epsn\/search\/advancedSearch\.do\)/.test(e.message));
+    await assert.rejects(() => core.irepsFetch(BASE, '/epsn/home/showHome.do'), (e) => e.code === 'TIMEOUT' && /within 0\.1 seconds/.test(e.message), 'outside the run another page fails after the usual limit');
+  } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { timeoutMs: 45000, longTimeoutMs: 180000 }); }
+});
+test('P2g. Every IREPS Search Tender request waits up to 3 minutes (longTimeoutMs), whichever run sends it: a letter run\'s tender search for the ECM tender date gets its answer; any other page keeps the usual limit', async () => {
+  mk({ tenders: [T({ no: 'LD1', nitId: '81', oid: '810', closing: new Date(NOW() - 5 * D) })], inbox: { MyNegotiation: [], MyCounterOffer: [], MyAdvanceAcceptanceLetter: [{ no: 'LD1', oid: '5003', letter: '31', date: new Date(NOW()) }] }, letterAsPdf: true });
+  const orig = server.handle.bind(server);
+  let slowPath = '/epsn/search/advancedSearch.do';
+  server.handle = async (m, u, b) => {
+    if (new URL(u).pathname === slowPath) await new Promise((r) => setTimeout(r, 250));
+    return orig(m, u, b);
+  };
+  const shim = globalThis.fetch;
+  globalThis.fetch = abortableFetch(shim);
+  Object.assign(core.fetchSettings, { timeoutMs: 100, longTimeoutMs: 600 });
+  try {
+    const { result, outcome } = await scheduledOutcome(letterRun('MyAdvanceAcceptanceLetter'));
+    assert.ok(server.log.some((l) => l.path === '/epsn/search/advancedSearch.do'), 'the tender was searched');
+    assert.equal(result.letters.tenders[0].tenderDateProblem, undefined, JSON.stringify(result.letters.tenders[0]));
+    assert.deepEqual([outcome.outcome, outcome.result.saved], ['done', 1], JSON.stringify(outcome));
+    assert.equal((await core.irepsFetch(BASE, '/epsn/search/advancedSearch.do', { method: 'POST', form: { searchParam: 'showPage' } })).status, 200, 'outside any run too');
+    slowPath = '/epsn/home/showHome.do';
+    await assert.rejects(() => core.irepsFetch(BASE, '/epsn/home/showHome.do'), (e) => e.code === 'TIMEOUT' && /within 0\.1 seconds/.test(e.message), 'any other page: the usual limit');
+  } finally { globalThis.fetch = shim; Object.assign(core.fetchSettings, { timeoutMs: 45000, longTimeoutMs: 180000 }); }
+});
 test('Scheduled run: a letter list read only in part, or one IREPS did not open, never ends "done"; the list is named (known issue 1, 1.5)', async () => {
   const rows = [1, 2].map((n) => ({ no: `P${n}`, oid: `70${n}`, letter: `80${n}`, date: new Date(NOW()), page: n }));
   mk({ inbox: { MyNegotiation: rows, MyCounterOffer: [], MyAdvanceAcceptanceLetter: [] }, inboxPages: { MyNegotiation: 2 }, letterAsPdf: true });
@@ -3311,13 +3374,8 @@ test('Tabulation waiting list: a search IREPS does not answer in full keeps the 
   const closing = new Date(2026, 9, 20);
   const later = new Date(2026, 9, 25);
   const t0 = atHour(closing, 18);
-  // as tender/schedule-runner.js runs it: the job, then its ledger saved
-  const scheduledTabs = (from, to, now) => scheduledOutcome(async () => {
-    const job = await jobs.beginJob({});
-    const tabulations = await jobs.downloadTabulationsByDate({ from, to, now, job });
-    await job.ledger.save();
-    return { tabulations };
-  });
+  // as tender/schedule-runner.js runs it
+  const scheduledTabs = (from, to, now) => scheduledOutcome(() => auto.runScheduledTabulations({ from, to, now }));
   mk({ tenders: [bid('42263731', { tab: ['commercialTabulation'] })] });
   const first = await scheduledTabs(closing, closing, t0);
   assert.equal(first.outcome.outcome, 'done', JSON.stringify(first.outcome));

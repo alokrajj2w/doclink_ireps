@@ -15,8 +15,7 @@ import { tenderRunOutcome, stoppedCode, createClaimWatch, RUNNER_PING_MS } from 
 import { scheduledSearch } from '../services/scheduler/run-details.js';
 import { beginSharedRun, endSharedRun } from './tender-shared-run.js';
 import { TenderError, log } from './tender-core.js';
-import { runAutomatic, runLetterType } from './tender-auto.js';
-import { beginJob, downloadTabulationsByDate } from './tender-jobs.js';
+import { runAutomatic, runLetterType, runScheduledTabulations } from './tender-auto.js';
 import { downloadPendingCorrespondence } from './tender-pending.js';
 import { closePrintTabs } from './tender-print.js';
 
@@ -39,12 +38,7 @@ const JOBS = {
   tenderCounterOffer: (r) => runLetterType({ ...r, status: 'MyCounterOffer' }),
   tenderLoa: (r) => runLetterType({ ...r, status: 'MyAdvanceAcceptanceLetter' }),
   tenderNegotiation: (r) => runLetterType({ ...r, status: 'MyNegotiation' }),
-  tenderTabulations: async (r) => {
-    const job = await beginJob(r);
-    const tabulations = await downloadTabulationsByDate({ ...r, job });
-    await job.ledger.save();
-    return { tabulations };
-  },
+  tenderTabulations: (r) => runScheduledTabulations(r),
   tenderCorrespondence: (r) => downloadPendingCorrespondence({ mode: 'all', onProgress: r.onProgress, onAccount: r.onAccount }),
 };
 

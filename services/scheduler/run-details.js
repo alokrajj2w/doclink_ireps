@@ -29,11 +29,13 @@ export const FIXED_LOOKBACK = Object.freeze({ billStatus: EXPORT_LOOKBACK_DAYS, 
 /** Types whose run takes no date range: what IREPS lists now. */
 export const NO_RANGE_TYPES = Object.freeze(["icNotifications", "tenderCorrespondence"]);
 /**
- * Types whose scheduled run searches at most this many days (today included), whatever the schedule's look-back
- * (asked for on 25 Nov 2026): a tabulation run reads every closing day of its range from IREPS Search Tender, and a
- * tabulation published later is followed by the waiting list (tender/tender-jobs.js WAITING).
+ * Types whose scheduled run always searches the last this-many days (today included), whatever the schedule's
+ * look-back: the Financial and Commercial Tabulations (the user's decision, 30 Nov 2026; from 25 Nov 2026 it was 5
+ * days at most). A tabulation run reads every closing day of its range from IREPS Search Tender, and a tabulation
+ * published later is followed by the waiting list (tender/tender-jobs.js WAITING). Only when the type's last successful
+ * run is older than those days does a run search from that day instead (caughtUpParams, CATCH_UP_DAYS at most).
  */
-export const MAX_LOOKBACK = Object.freeze({ tenderTabulations: 5 });
+export const ALWAYS_LOOKBACK = Object.freeze({ tenderTabulations: 5 });
 
 /** One line of text, cut to `max` characters. */
 function clip(value, max) {
@@ -57,19 +59,20 @@ export function istToday(now = Date.now()) {
 }
 
 /**
- * The claim's `params` with its range cut to MAX_LOOKBACK days ending on its dateTo, for a type that has a limit.
- * Any other type, a range already within the limit, or params without a valid range: the params as they are.
+ * The claim's `params` with its range set to the last ALWAYS_LOOKBACK days ending on its dateTo, for a type that has
+ * one: a longer range is cut, a shorter one widened. Any other type, a range already of those days, or params without
+ * a valid range: the params as they are.
  * @param {string} docType
  * @param {{ dateFrom?: string, dateTo?: string }} [params]
  */
-export function limitedParams(docType, params = {}) {
+export function lookbackParams(docType, params = {}) {
   const p = params || {};
-  const max = MAX_LOOKBACK[docType];
-  const from = max ? parseDmy(p.dateFrom) : null;
-  const to = max ? parseDmy(p.dateTo) : null;
+  const days = ALWAYS_LOOKBACK[docType];
+  const from = days ? parseDmy(p.dateFrom) : null;
+  const to = days ? parseDmy(p.dateTo) : null;
   if (!from || !to) return p;
-  const earliest = new Date(to.getTime() - (max - 1) * 86400000);
-  return from < earliest ? { ...p, dateFrom: dmy(earliest) } : p;
+  const start = dmy(new Date(to.getTime() - (days - 1) * 86400000));
+  return start === p.dateFrom ? p : { ...p, dateFrom: start };
 }
 
 /**
@@ -89,13 +92,13 @@ export const catchesUp = (docType) => typeof docType === "string" && !FIXED_LOOK
  * The claim's `params` searched from `last`, the day of this type's last successful run in this browser, when that
  * day is earlier than the range's own start: the first run after days nobody ran the type (a weekend, a holiday,
  * IREPS logged out overnight) searches those days too. The look-back stays the least a run searches: on a normal day
- * `last` is today or yesterday and the range stays as it is. The start goes back CATCH_UP_DAYS days at most (fewer for
- * a type with a MAX_LOOKBACK), and never moves later than the claim's own start; the days from `last` to the start
- * that are left out are named in `catchUp.notSearched`.
+ * `last` is today or yesterday and the range stays as it is. The start goes back CATCH_UP_DAYS days at most (a
+ * tabulation run too, whose own range is its ALWAYS_LOOKBACK days), and never moves later than the claim's own start;
+ * the days from `last` to the start that are left out are named in `catchUp.notSearched`.
  * A changed range carries `catchUp` ({ last, lookback: the claim's own dateFrom, widened, notSearched? }) for its
  * range text (scheduledSearch); otherwise the params come back as they are.
  * @param {string} docType
- * @param {{ dateFrom?: string, dateTo?: string }} [params]   the claim's, after limitedParams
+ * @param {{ dateFrom?: string, dateTo?: string }} [params]   the claim's, after lookbackParams
  * @param {string|null} [last]   "DD/MM/YYYY", null when none is stored
  */
 export function caughtUpParams(docType, params = {}, last = null) {
@@ -105,8 +108,7 @@ export function caughtUpParams(docType, params = {}, last = null) {
   const to = parseDmy(p.dateTo);
   const since = parseDmy(last);
   if (!from || !to || !since || from > to || since >= from) return p;
-  const back = MAX_LOOKBACK[docType] ? Math.min(CATCH_UP_DAYS, MAX_LOOKBACK[docType] - 1) : CATCH_UP_DAYS;
-  const earliest = new Date(to.getTime() - back * 86400000);
+  const earliest = new Date(to.getTime() - CATCH_UP_DAYS * 86400000);
   const start = since < earliest ? earliest : since;
   const dateFrom = start < from ? start : from;
   const catchUp = { last: dmy(since), lookback: p.dateFrom, widened: dateFrom < from };

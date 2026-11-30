@@ -14,7 +14,7 @@ import { createRunnerFactory, failedOutcome } from "../services/scheduler/runner
 import { createSharedRunHooks, istParts, RESERVE_CHUNK } from "../services/scheduler/shared-run-hooks.js";
 import { createScheduleApi, ScheduleApiError } from "../services/scheduler/schedule-api.js";
 import { createLocalSignals } from "../services/scheduler/local-signals.js";
-import { scheduledSearch, labelFromKey, failureEntry, fitResult, RESULT_FAILURES_MAX, RESULT_MAX_CHARS, FIXED_LOOKBACK, MAX_LOOKBACK, limitedParams, caughtUpParams, lastSuccessAfter, catchesUp, logKey, withKey, CATCH_UP_DAYS, CATCH_UP_RETRIES } from "../services/scheduler/run-details.js";
+import { scheduledSearch, labelFromKey, failureEntry, fitResult, RESULT_FAILURES_MAX, RESULT_MAX_CHARS, FIXED_LOOKBACK, ALWAYS_LOOKBACK, lookbackParams, caughtUpParams, lastSuccessAfter, catchesUp, logKey, withKey, CATCH_UP_DAYS, CATCH_UP_RETRIES } from "../services/scheduler/run-details.js";
 import { createRunLog, runLogText, runLogSheets, lastSuccessLines, keptLog, logDays, notSavedList, notSavedText, downloadedOn, dayLabel, runDay, eventDay, istDateTime, MAX_RUNS, RUN_DAYS, MAX_LOG_CHARS } from "../services/scheduler/run-log.js";
 import { createLastSuccess } from "../services/scheduler/last-success.js";
 import { createDocumentLedger, keptLedger, documentDays, ledgerSheets, stateText, LEDGER_DAYS } from "../services/scheduler/document-ledger.js";
@@ -352,26 +352,33 @@ export async function runSchedulerTests({ test, assert, eq }) {
     eq(SCHEDULE_TYPES.indexOf("tenderTabulations") < SCHEDULE_TYPES.indexOf("tenderCorrespondence"), true, "the Schedule view keeps its order");
   });
 
-  await test("Scheduler: a tabulation run searches 5 days at most, whatever its schedule's look-back; every other type keeps its range", async () => {
-    eq(MAX_LOOKBACK.tenderTabulations, 5);
-    eq(JSON.stringify(limitedParams("tenderTabulations", { dateFrom: "11/11/2026", dateTo: "25/11/2026" })), JSON.stringify({ dateFrom: "21/11/2026", dateTo: "25/11/2026" }), "15 days cut to the last 5");
-    const within = { dateFrom: "22/11/2026", dateTo: "25/11/2026" };
-    eq(limitedParams("tenderTabulations", within), within, "a shorter look-back stays as it is");
+  await test("Scheduler: a tabulation run always searches the last 5 days, whatever its schedule's look-back; every other type keeps its range", async () => {
+    eq(ALWAYS_LOOKBACK.tenderTabulations, 5);
+    eq(JSON.stringify(lookbackParams("tenderTabulations", { dateFrom: "11/11/2026", dateTo: "25/11/2026" })), JSON.stringify({ dateFrom: "21/11/2026", dateTo: "25/11/2026" }), "15 days cut to the last 5");
+    eq(JSON.stringify(lookbackParams("tenderTabulations", { lookbackDays: 2, dateFrom: "24/11/2026", dateTo: "25/11/2026" })), JSON.stringify({ lookbackDays: 2, dateFrom: "21/11/2026", dateTo: "25/11/2026" }), "a shorter look-back widened to the last 5");
+    const five = { dateFrom: "21/11/2026", dateTo: "25/11/2026" };
+    eq(lookbackParams("tenderTabulations", five), five, "the last 5 days stay as they are");
+    eq(lookbackParams("tenderTabulations", { dateFrom: "02/03/2027", dateTo: "02/03/2027" }).dateFrom, "26/02/2027", "across the end of a month");
     const nit = { dateFrom: "11/11/2026", dateTo: "25/11/2026" };
-    eq(limitedParams("tenderNit", nit), nit, "other types are untouched");
-    eq(JSON.stringify(limitedParams("tenderTabulations", {})), "{}", "no range: nothing to cut");
+    eq(lookbackParams("tenderNit", nit), nit, "other types are untouched");
+    const ma = { dateFrom: "25/11/2026", dateTo: "25/11/2026" };
+    eq(lookbackParams("ma", ma), ma, "a short look-back of another type too");
+    eq(JSON.stringify(lookbackParams("tenderTabulations", {})), "{}", "no range: nothing to set");
     const at1030 = (id, type) => slot(id, type, { period: "10:30" });
-    const h = harness({
-      dues: [
-        { due: [at1030(1, "tenderTabulations"), at1030(2, "tenderNit")], running: null, next_check_at: null, slots: [] },
-        { due: [at1030(1, "tenderTabulations")], running: null, next_check_at: null, slots: [] },
-        { due: [], running: null, next_check_at: null, slots: [] }
-      ],
-      claim: () => ({ params: { lookbackDays: 15, dateFrom: "11/11/2026", dateTo: "25/11/2026" } })
-    });
-    await h.scheduler.wake("ireps page");
-    const ranges = Object.fromEntries(h.calls.runs.map((r) => [r.type, `${r.ctx.params.dateFrom} - ${r.ctx.params.dateTo}`]));
-    eq(JSON.stringify(ranges), JSON.stringify({ tenderNit: "11/11/2026 - 25/11/2026", tenderTabulations: "21/11/2026 - 25/11/2026" }));
+    const rangesOf = async (params) => {
+      const h = harness({
+        dues: [
+          { due: [at1030(1, "tenderTabulations"), at1030(2, "tenderNit")], running: null, next_check_at: null, slots: [] },
+          { due: [at1030(1, "tenderTabulations")], running: null, next_check_at: null, slots: [] },
+          { due: [], running: null, next_check_at: null, slots: [] }
+        ],
+        claim: () => ({ params })
+      });
+      await h.scheduler.wake("ireps page");
+      return JSON.stringify(Object.fromEntries(h.calls.runs.map((r) => [r.type, `${r.ctx.params.dateFrom} - ${r.ctx.params.dateTo}`])));
+    };
+    eq(await rangesOf({ lookbackDays: 15, dateFrom: "11/11/2026", dateTo: "25/11/2026" }), JSON.stringify({ tenderNit: "11/11/2026 - 25/11/2026", tenderTabulations: "21/11/2026 - 25/11/2026" }));
+    eq(await rangesOf({ lookbackDays: 2, dateFrom: "24/11/2026", dateTo: "25/11/2026" }), JSON.stringify({ tenderNit: "24/11/2026 - 25/11/2026", tenderTabulations: "21/11/2026 - 25/11/2026" }));
   });
 
   await test("Scheduler: the winner's IREPS check fails -> slot given back without an attempt; no claim again until a new page load", async () => {
@@ -1290,7 +1297,7 @@ export async function runSchedulerTests({ test, assert, eq }) {
     const longDetail = "the ECM did not answer in time: https://wctsrvecmtstsn1.wabtec.com:8080/nuxeo/api/v1/path/default-domain/workspaces/Hosur/Tenders/a-very-long-folder-name-without-spaces";
     const failures = [{ doc: "Tender 10263703 - Annexure 4 with a long title", code: "ECM_UNAVAILABLE", detail: longDetail }, { doc: "Tender 10263703 - My Offer", code: "SCHEDULE_TENDER_FAILED", detail: "The file was not a valid PDF." }];
     const view = {
-      config: { enabled: true, types: ["billStatus", "crn", "rnote", "tenderNit"], unknown: [], reason: null },
+      config: { enabled: true, types: ["billStatus", "crn", "rnote", "tenderNit", "tenderTabulations"], unknown: [], reason: null },
       account: "833",
       user: { name: "Priya", canRun: true, canManage: true },
       waitingFor: null,
@@ -1387,6 +1394,15 @@ export async function runSchedulerTests({ test, assert, eq }) {
       crn.querySelector(".btn-primary").click();
       await until(() => answerSave);
       eq(sent.filter((s) => s.type === MESSAGE_TYPES.SCHEDULE_SAVE)[1].payload.schedule.lookback_days, 90);
+      answerSave();
+      // Tabulations: always the last 5 closing days, no look-back to edit; Save stores 5
+      answerSave = null;
+      const tab = boxes().find((b) => b.textContent.includes("Financial / Commercial Tabulations"));
+      tab.open = true;
+      assert(!tab.querySelector('input[type="number"]') && tab.textContent.includes("Last 5 closing days"), "Tabulations: a fixed 5-day range, no look-back to edit");
+      tab.querySelector(".btn-primary").click();
+      await until(() => answerSave);
+      eq(sent.filter((s) => s.type === MESSAGE_TYPES.SCHEDULE_SAVE)[2].payload.schedule.lookback_days, 5);
       answerSave();
     } finally {
       host.remove();
@@ -1528,10 +1544,11 @@ export async function runSchedulerTests({ test, assert, eq }) {
     eq(parseSchedulerConfig({ schedular_phase1: { enabled: false } }).reason, "schedular_phase1.enabled is not true", "phase 2 absent: phase 1's reason alone");
   });
 
-  await test("Tender defaults: hourly 10:30-18:30 (runs at 10:30 ... 18:30); Negotiation 12:30, 15:30, 18:30", () => {
-    for (const t of TENDER_SCHEDULE_TYPES.filter((x) => x !== "tenderNegotiation")) {
+  await test("Tender defaults: hourly 10:30-18:30 (runs at 10:30 ... 18:30); NIT every 3 hours in that window (10:30, 13:30, 16:30); Negotiation 12:30, 15:30, 18:30", () => {
+    for (const t of TENDER_SCHEDULE_TYPES.filter((x) => x !== "tenderNegotiation" && x !== "tenderNit")) {
       eq(JSON.stringify(SCHEDULE_DEFAULT_TIMING[t]), JSON.stringify({ window_start: "10:30", window_end: "18:30", check_every_minutes: 15, repeat_every_minutes: 60 }), t);
     }
+    eq(JSON.stringify(SCHEDULE_DEFAULT_TIMING.tenderNit), JSON.stringify({ window_start: "10:30", window_end: "18:30", check_every_minutes: 15, repeat_every_minutes: 180 }));
     eq(JSON.stringify(SCHEDULE_DEFAULT_TIMING.tenderNegotiation), JSON.stringify({ window_start: "12:30", window_end: "18:30", check_every_minutes: 30, repeat_every_minutes: 180 }));
   });
 
@@ -2072,10 +2089,15 @@ export async function runSchedulerTests({ test, assert, eq }) {
     // a look-back longer than the catch-up is never cut
     const long = caughtUpParams("ma", { dateFrom: "21/11/2026", dateTo: "30/11/2026" }, "18/11/2026");
     eq(JSON.stringify([long.dateFrom, long.catchUp.widened, long.catchUp.notSearched]), JSON.stringify(["21/11/2026", false, "18/11/2026 - 20/11/2026"]));
-    // Tabulations: never more than their 5 days
-    eq(caughtUpParams("tenderTabulations", today, "27/11/2026").dateFrom, "27/11/2026");
-    const tab = caughtUpParams("tenderTabulations", { dateFrom: "26/11/2026", dateTo: "30/11/2026" }, "20/11/2026");
-    eq(JSON.stringify([tab.dateFrom, tab.catchUp.notSearched]), JSON.stringify(["26/11/2026", "20/11/2026 - 25/11/2026"]));
+    // Tabulations: their last 5 days; from an older last successful run, as every type (7 days back at most)
+    const five = { dateFrom: "26/11/2026", dateTo: "30/11/2026" };
+    eq(caughtUpParams("tenderTabulations", five, "27/11/2026"), five, "a last successful run within the 5 days: the 5 days as they are");
+    eq(caughtUpParams("tenderTabulations", five, "26/11/2026"), five, "on the first of the 5 days: as they are");
+    const six = caughtUpParams("tenderTabulations", five, "24/11/2026");
+    eq(JSON.stringify([six.dateFrom, six.catchUp.widened]), JSON.stringify(["24/11/2026", true]), "older: from that day");
+    eq(six.catchUp.notSearched, undefined);
+    const tab = caughtUpParams("tenderTabulations", five, "20/11/2026");
+    eq(JSON.stringify([tab.dateFrom, tab.catchUp.notSearched]), JSON.stringify(["23/11/2026", "20/11/2026 - 22/11/2026"]), "7 days back at most");
     // across the end of a month and a year
     eq(caughtUpParams("tenderLoa", { dateFrom: "01/01/2027", dateTo: "02/01/2027" }, "30/12/2026").dateFrom, "30/12/2026");
     for (const type of ["billStatus", "crn", "rnote", "icNotifications", "tenderCorrespondence"]) eq(caughtUpParams(type, today, "20/11/2026"), today, `${type} keeps its own range`);
@@ -2287,18 +2309,24 @@ export async function runSchedulerTests({ test, assert, eq }) {
     eq(JSON.stringify(await store.get("833", "tenderNit")), JSON.stringify({ day: "30/11/2026", held: 0 }));
   });
 
-  await test("Catch-up: Tabulations catch up within their 5 days; a 5-day look-back already reaches Friday", async () => {
+  await test("Catch-up: Tabulations always search their last 5 days, whatever the schedule's look-back; from the last successful run only when it is older", async () => {
     const store = createLastSuccess({ storage: memoryArea() });
     const tabRun = (dateFrom, lookbackDays) => harness({ lastSuccess: store, dues: wakesOnce(onDay(1, "tenderTabulations", "2026-11-30", "10:30")), claim: claimRange(dateFrom, "30/11/2026", lookbackDays), outcomes: { tenderTabulations: searchedDone() } });
-    await store.set("833", "tenderTabulations", { day: "27/11/2026", held: 0 });
-    const short = tabRun("29/11/2026", 2);
-    await short.scheduler.wake("alarm");
-    eq(rangesRun(short), "27/11/2026 - 30/11/2026", "a 2-day look-back catches up to Friday");
+    for (const [dateFrom, lookback] of [["29/11/2026", 2], ["26/11/2026", 5], ["16/11/2026", 15]]) {
+      await store.set("833", "tenderTabulations", { day: "29/11/2026", held: 0 });
+      const h = tabRun(dateFrom, lookback);
+      await h.scheduler.wake("alarm");
+      eq(rangesRun(h), "26/11/2026 - 30/11/2026", `a ${lookback}-day look-back, last successful run yesterday: the last 5 days`);
+    }
+    await store.set("833", "tenderTabulations", { day: "24/11/2026", held: 0 });
+    const older = tabRun("29/11/2026", 2);
+    await older.scheduler.wake("alarm");
+    eq(rangesRun(older), "24/11/2026 - 30/11/2026", "a last successful run before the 5 days: from that day");
     for (const [dateFrom, lookback] of [["26/11/2026", 5], ["16/11/2026", 15]]) {
       await store.set("833", "tenderTabulations", { day: "20/11/2026", held: 0 });
       const h = tabRun(dateFrom, lookback);
       await h.scheduler.wake("alarm");
-      eq(rangesRun(h), "26/11/2026 - 30/11/2026", `a ${lookback}-day look-back: never more than 5 days, whatever the stored day`);
+      eq(rangesRun(h), "23/11/2026 - 30/11/2026", `a ${lookback}-day look-back, last successful run 10 days ago: 7 days back at most, as every type`);
     }
   });
 
