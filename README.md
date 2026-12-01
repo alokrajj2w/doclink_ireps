@@ -1675,6 +1675,17 @@ capture does:
   read in order, and a page asked for after the one where the day stops is
   waited for, not read, before the form lock is released. The day's log line
   says how long it took ("... over <n> page(s) in <s> s ...");
+* every answer is checked to be the page asked for: IREPS draws the link of
+  the page shown red (`color:#FF3333`, the others `#0033FF`;
+  `shownResultPage`). An answer marked as another page is not taken: the page
+  is asked for again on its own, with nothing else of the day under way, up to
+  twice more. When that gives the right page, asking for pages together is what
+  mixed them up, so the rest of the run asks for one page at a time; an answer
+  that stays another page stops the day and says so (`TENDER_SEARCH_SHORT`);
+* the day is read up to the last page IREPS's count gives: a page that repeats
+  the one before it, or shows no link to the next page, no longer ends the day
+  early (the next page is then asked for through the page's own links with only
+  the page number changed);
 * the list of a closing day can change while its pages are read (on that day
   tenders are extended or withdrawn: on 23 Nov 2026 the count went 1894, 1893,
   1892, 1885 in half an hour), so IREPS's count can move between two pages.
@@ -1683,7 +1694,15 @@ capture does:
   that repeats is taken once. A bigger change, or a page with no tender closing
   that day, is another search in the IREPS session: the day stops there;
 * the different tenders read are compared with IREPS's last count ("Tender
-  search results N"). Fewer tenders, another search, a page DocLink does not
+  search results N"). When they are fewer, the day's pages are read again from
+  the first (the first time three at a time, the second one page at a time),
+  until every tender is read or a reading finds no new one, at most twice
+  (`SEARCH_READ_AGAIN_PASSES`): on 1 Dec 2026 IREPS listed 1640 tenders closing
+  on 30/11/2026 and two runs read only 1345 and 1312 of them. The day's log line
+  says what it took ("N repeated from an earlier page", "N answer(s) were
+  another page than the one asked for", "pages read again N time(s), N more
+  tender(s) found"). Fewer tenders after that ("... were read after its pages
+  were read N times"), another search, a page DocLink does not
   recognise or an HTTP error say that the day was not read to the end
   (`TENDER_SEARCH_SHORT`, `TENDER_PAGE_NOT_RECOGNISED`, `TENDER_LIST_FAILED`);
   what was read is still downloaded; a result page IREPS does not answer at all

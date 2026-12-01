@@ -322,26 +322,32 @@ export class FakeIreps {
    */
   searchPage(pageNo) {
     const s = this.lastSearch;
-    // s.searchChanges: [{ beforePage, remove: '<tender no>' } | { beforePage, add: tender, at }]: the day's list changes
-    // just before that page is served, as on the closing day itself (IREPS runs the search again for every page)
+    // s.searchChanges: [{ beforePage, remove: '<tender no>' } | { beforePage, add: tender, at } | { beforePage, move:
+    // '<tender no>', to }]: the day's list changes just before that page is served, as on the closing day itself
+    // (IREPS runs the search again for every page); a move leaves IREPS's count as it was
     for (const c of this.s.searchChanges || []) {
       if (c.beforePage !== pageNo || c.done) continue;
       c.done = true;
       if (c.remove) s.hits = s.hits.filter((t) => t.no !== c.remove);
       if (c.add) s.hits.splice(c.at || 0, 0, c.add);
+      if (c.move) s.hits.splice(c.to || 0, 0, ...s.hits.splice(s.hits.findIndex((t) => t.no === c.move), 1));
     }
     const per = this.s.searchPageSize || 25;
     const pages = Math.ceil(s.hits.length / per);
+    // the link of the page shown is red, the others blue, as captured (20 Nov 2026)
     const link = (n, text = n) => {
       const href = `/epsn/search/advancedSearch.do?advancedSearch=${s.term}&railwayzone=${pageNo === 1 ? '-1' : ''}&dateFrom=${s.dateFrom}&linkVal=department&dateTo=${s.dateTo}&selectDate=TENDER_OPENING_DATE&count=${s.hits.length}&pageNo=${n}`;
       this.shownLinks.add(href);
-      return `<a href="${href}">${text}</a>`;
+      return `<a href="${href}" style="text-decoration:underline; color:${n === pageNo && text === n ? '#FF3333' : '#0033FF'};">${text}</a>`;
     };
     const first = Math.floor((pageNo - 1) / 10) * 10 + 1;
-    const shown = Array.from({ length: Math.max(0, Math.min(10, pages - first + 1)) }, (_, i) => link(first + i));
-    if (first + 10 <= pages) shown.push(link(first + 10, 'next'));
+    // s.searchHideNext: the pages that show no link to the page after them
+    const shows = (n) => !((this.s.searchHideNext || []).includes(pageNo) && n === pageNo + 1);
+    const shown = Array.from({ length: Math.max(0, Math.min(10, pages - first + 1)) }, (_, i) => first + i).filter(shows).map((n) => link(n));
+    if (first + 10 <= pages && shows(first + 10)) shown.push(link(first + 10, 'next'));
     const links = pages > 1 ? `<table><tr><td>${shown.join('&nbsp;')}</td></tr></table>` : '';
-    return resultsPage(s.hits.slice((pageNo - 1) * per, pageNo * per).map(resultRow), { total: s.hits.length, links });
+    // s.searchCountExtra: IREPS's count says this many more tenders than its pages hold
+    return resultsPage(s.hits.slice((pageNo - 1) * per, pageNo * per).map(resultRow), { total: s.hits.length + (this.s.searchCountExtra || 0), links });
   }
 
   async handle(method, urlStr, bodyStr) {
@@ -363,11 +369,14 @@ export class FakeIreps {
       if (method === 'GET' && q.get('pageNo')) {
         if (!this.shownLinks.has(p + u.search)) this.unshownPageGets.push(Number(q.get('pageNo')));
         this.maxPagesInFlight = Math.max(this.maxPagesInFlight, ++this.pagesInFlight);
+        // s.searchMixUp: the session holds one page number, the one asked for last, and every answer under way serves it
+        this.sessionPageNo = Number(q.get('pageNo'));
         // s.searchPageMs (ms, or pageNo -> ms): IREPS takes its time over each page (about 13 s on 23 Nov 2026)
         const ms = typeof this.s.searchPageMs === 'function' ? this.s.searchPageMs(Number(q.get('pageNo'))) : this.s.searchPageMs;
         if (ms) await new Promise((r) => setTimeout(r, ms));
         this.pagesInFlight--;
-        return ok(this.lastSearch && this.lastSearch.hits.length ? this.searchPage(Number(q.get('pageNo'))) : searchFormPage());
+        const pageNo = this.s.searchMixUp ? this.sessionPageNo : Number(q.get('pageNo'));
+        return ok(this.lastSearch && this.lastSearch.hits.length ? this.searchPage(pageNo) : searchFormPage());
       }
       if (method === 'GET' || body.get('searchParam') === 'showPage') return ok(searchFormPage());
       const term = body.get('advancedSearch');

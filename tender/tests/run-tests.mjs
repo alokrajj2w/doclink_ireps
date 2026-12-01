@@ -1975,14 +1975,63 @@ test('Tabulation by closing date: a tender that leaves the day\'s list between t
     'pages 2 and 3 together (page 1 shows both), then page 1 again; page 2 now says it is the last, so page 3\'s answer is not read');
   assert.match(core.getLogTail(), /Search Tender 20\/10\/2026 page 2: IREPS's count changed from 5 to 4 while its pages were read; page 1 is read again/);
 });
-test('Tabulation by closing date: a tender that joins the day\'s list between two pages (IREPS\'s count rises) repeats a tender, which is taken once; the day goes on, and its count says the new one was not read', async () => {
+test('Tabulation by closing date: a tender that joins the day\'s list between two pages (IREPS\'s count rises) repeats a tender, which is taken once; the day\'s pages are read again and find the new one', async () => {
   // page 1: 51111111, 52222222 | page 2: 42263731, 53333333; 50000000 joins at the top before page 2 is served,
-  // so page 2 is 52222222 (again), 42263731 and page 3 is 53333333
+  // so page 2 is 52222222 (again), 42263731 and page 3 is 53333333: 4 of IREPS's 5 are read over the pages
   mk({ searchPageSize: 2, tenders: [other('51111111'), other('52222222'), bid('42263731'), other('53333333')], searchChanges: [{ beforePage: 2, add: other('50000000'), at: 0 }] });
   const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
   assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded], [1, 1], '42263731 once');
-  assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3'], 'no page is read again');
-  assert.match(r.tabulations.incomplete, /Search Tender 20\/10\/2026: IREPS lists 5 tender\(s\), 4 were read/);
+  assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3', '1', '2', '3'],
+    'the pages read again from the first, three at a time; page 1 completes the day, so pages 2 and 3 are not read');
+  assert.equal(r.tabulations.incomplete, '', 'all 5 read');
+  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: 4 of 5 tender\(s\) read over its pages; its 3 page\(s\) are read again \(1 of 2\)/);
+  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: 5 of 5 tender\(s\) over 4 page\(s\) in \d+ s, 1 of this vendor; 1 repeated from an earlier page; pages read again 1 time\(s\), 1 more tender\(s\) found/);
+});
+test('Tabulation by closing date: a tender that moves onto a page read already while IREPS\'s count stays the same is found when the day\'s pages are read again', async () => {
+  // page 1: 51111111, 52222222 | page 2: 53333333, 42263731 | page 3: 54444444. Before page 2 is served 42263731 moves
+  // to the top, so page 2 is 52222222 (again), 53333333 and page 3 is 54444444: 42263731 is on no page read
+  mk({ searchPageSize: 2, tenders: [other('51111111'), other('52222222'), other('53333333'), bid('42263731'), other('54444444')], searchChanges: [{ beforePage: 2, move: '42263731', to: 0 }] });
+  const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded, r.tabulations.incomplete], [1, 1, '']);
+  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: 5 of 5 tender\(s\) over 4 page\(s\) in \d+ s, 1 of this vendor; 1 repeated from an earlier page; pages read again 1 time\(s\), 1 more tender\(s\) found/);
+});
+test('Tabulation by closing date: an answer IREPS marks as another page (pages asked for together mixed up) is asked for again on its own; the run then asks for one page at a time and reads every tender', async () => {
+  // IREPS keeps one page number per session here: pages 2, 3 and 4 asked for together are all answered as page 4
+  mk({ searchPageSize: 1, searchPageMs: 20, searchMixUp: true, tenders: [other('51111111'), bid('42263731'), other('52222222'), bid('69261051'), other('53333333'), bid('24261658')] });
+  const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.deepEqual([r.tabulations.summary.downloaded, r.tabulations.incomplete], [3, '']);
+  assert.deepEqual(r.tabulations.tenders.map((t) => t.tenderNo), ['42263731', '69261051', '24261658'], 'in page order');
+  assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3', '4', '2', '3', '5', '6'],
+    'pages 2-4 together, pages 2 and 3 again on their own, then one page at a time');
+  const tail = core.getLogTail();
+  assert.match(tail, /Search Tender 20\/10\/2026: IREPS answered page 4 when page 2 was asked for; page 2 is asked for again on its own/);
+  assert.match(tail, /Search Tender 20\/10\/2026: page 2 asked for on its own is the right page, so IREPS mixed up the pages asked for together; the rest of this run asks for one page at a time/);
+  assert.match(tail, /Search Tender 20\/10\/2026: 6 of 6 tender\(s\) over 8 page\(s\) in \d+ s, 3 of this vendor; 2 answer\(s\) were another page than the one asked for/);
+});
+test('Tabulation by closing date: a page IREPS keeps answering as another page stops the day there and says so; the tenders read before it are downloaded', async () => {
+  mk({ searchPageSize: 1, tenders: [bid('42263731'), other('52222222'), other('53333333')] });
+  const links = Array.from({ length: 3 }, (_, i) => `<a href="/epsn/search/advancedSearch.do?advancedSearch=&railwayzone=&dateFrom=20/10/2026&linkVal=department&dateTo=20/10/2026&selectDate=TENDER_OPENING_DATE&count=3&pageNo=${i + 1}" style="text-decoration:underline; color:${i === 2 ? '#FF3333' : '#0033FF'};">${i + 1}</a>`).join('&nbsp;');
+  let asked = 0;
+  intercept((m, u) => m === 'GET' && /advancedSearch\.do\?.*pageNo=2/.test(u), () => { asked++; return { status: 200, type: 'text/html', bytes: resultsPage([resultRow(other('53333333'))], { total: 3, links }) }; });
+  const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded], [1, 1]);
+  assert.match(r.tabulations.incomplete, /DocLink read fewer tenders than IREPS listed \(Search Tender 20\/10\/2026: IREPS answered page 3 each time page 2 was asked for\)/);
+  assert.equal(asked, 3, 'asked for once, then twice more on its own');
+});
+test('Tabulation by closing date: a page that shows no link to the next one, while IREPS\'s count gives more pages, does not end the day', async () => {
+  mk({ searchPageSize: 1, searchHideNext: [10], tenders: [bid('42263731'), ...Array.from({ length: 11 }, (_, i) => other(String(50000000 + i))), bid('69261051')] });
+  const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.deepEqual([r.tabulations.summary.downloaded, r.tabulations.incomplete], [2, ''], 'the tender on page 13 too');
+  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: page 10 shows no link to page 11, but IREPS's count gives 13 pages; page 11 is asked for through the page's other links/);
+  assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], 'each page once');
+});
+test('Tabulation by closing date: a day still short of IREPS\'s count after its pages are read again says so, with how often they were read', async () => {
+  // IREPS counts 6 tenders closing that day; its pages hold 5
+  mk({ searchPageSize: 2, searchCountExtra: 1, tenders: [bid('42263731'), other('51111111'), other('52222222'), bid('69261051'), other('53333333')] });
+  const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.equal(r.tabulations.summary.downloaded, 2, 'what was read is downloaded');
+  assert.match(r.tabulations.incomplete, /Search Tender 20\/10\/2026: IREPS lists 6 tender\(s\), 5 were read after its pages were read 2 times/);
+  assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3', '1', '2', '3'], 'read once more: a reading that finds no new tender is the last');
 });
 test('Tabulation by closing date: the scheduled run (no button: both tabulations) searches Search Tender the same way', async () => {
   mk({ tenders: [bid('42263731'), other('51111111')] });
@@ -2141,6 +2190,7 @@ test('Tabulation: the 20 Nov capture of Search Tender (page 2) reads 25 rows, on
   const cut = rows.find((x) => x.tenderNo === '04261123A');
   assert.equal(cut.title, 'Upper Bearing Arrangement of Entrance Door for LHB coaches to RCF Drg No. LA51150 alt. a or latest.', 'a cut title ("......") is read whole from its image title');
   assert.equal(search.searchResultsTotal(doc), 1214);
+  assert.equal(search.shownResultPage(doc), 2, 'IREPS draws the link of the page shown red');
   assert.equal(search.nextResultPage(doc, 2), '/epsn/search/advancedSearch.do?advancedSearch=&railwayzone=&dateFrom=19/11/2026&linkVal=department&dateTo=19/11/2026&selectDate=TENDER_OPENING_DATE&count=1214&pageNo=3');
   assert.equal(search.nextResultPage(doc, 10), '/epsn/search/advancedSearch.do?advancedSearch=&railwayzone=&dateFrom=19/11/2026&linkVal=department&dateTo=19/11/2026&selectDate=TENDER_OPENING_DATE&count=1214&pageNo=11', '"next"');
   assert.equal(search.nextResultPage(doc, 11), '', 'no link beyond what the page shows');

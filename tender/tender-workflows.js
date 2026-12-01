@@ -23,6 +23,7 @@ import { sharedRun } from './tender-shared-run.js';
 import {
   searchTender, findTenderRows, findTenderRowsLoose, fmtDate, railwayOf, tenderEquals,
   describeRow, loadForm, classifySearchResponse, closingDaySearchBody, nextResultPage, resultPageLink, resultPageLinks, searchResultsTotal,
+  shownResultPage,
 } from './tender-search.js';
 import { withIrepsFormLock } from '../services/ireps-form-lock.js';
 import { ecmDocumentFor, ecmCheckDocumentFor, ecmFileName, tenderEcmSink, CATEGORY_ECM_KIND } from './tender-ecm.js';
@@ -864,6 +865,14 @@ const MAX_SEARCH_PAGES = 100;
  * pages in 16.5 min, one at a time), and three at a time stays gentle on it.
  */
 const SEARCH_PAGES_AT_ONCE = 3;
+/**
+ * A closing day whose different tenders are still fewer than IREPS's count after its last page has its pages read
+ * again, at most this many more times (readClosingDay): 1 Dec 2026, IREPS listed 1640 tenders closing on 30/11/2026
+ * and two runs read 1345 and 1312 of them over its pages.
+ */
+const SEARCH_READ_AGAIN_PASSES = 2;
+/** How many more times a result page IREPS answered as another page is asked for on its own (readClosingDay). */
+const WRONG_PAGE_RETRIES = 2;
 const CLOSING_RE = /^(\d{2}\/\d{2}\/\d{4})(?:\s+\d{1,2}:\d{2})?$/;
 /** "23/10/2026 11:30" or "23/10/2026" -> that day (local), or null. */
 const closingDay = (text) => {
@@ -1079,6 +1088,8 @@ function closingDays(from, to) {
  * The pages after the one being read are asked for ahead, up to SEARCH_PAGES_AT_ONCE requests under way, each
  * through a link IREPS showed on a page read before (it shows ten page links and "next"; a page with no link shown
  * yet waits for one). They are still read in order, so every check below works as with one page at a time.
+ * An answer is taken only as the page IREPS marks it (shownResultPage): one marked as another page is asked for again
+ * on its own (pageAnswer), and once that gives the right page this run asks for one page at a time.
  * The list of a closing day can change while its pages are read (on that day tenders are extended or withdrawn),
  * so IREPS's count moves a little between pages (23 Nov 2026: 1894, 1893, 1892, 1885 in half an hour):
  *   - it drops by up to a page: a tender left the list before the page being read and the rows after it moved up,
@@ -1086,54 +1097,44 @@ function closingDays(from, to) {
  *   - it rises by up to a page: the rows moved down, and a tender read already repeats; it is taken once;
  *   - it changes by more than a page, or a page has no tender closing that day: that is another search in this
  *     IREPS session, not this day's list. The day stops there, and says so.
- * At the end the different tenders read are compared with IREPS's last count.
- * `problem`: why the day was not read to its end (a page DocLink does not recognise, an HTTP error, another search,
- * fewer tenders read than IREPS's count, a page IREPS did not answer at all); the rows read before it are still
- * returned. `unanswered`: IREPS stopped answering (no answer in time, or not reached) after the first page (2.5);
- * the day's first page not answered is thrown, as before.
+ * The day is read up to the last page IREPS's count gives: a page that repeats the one before it, or shows no link
+ * to the next page, does not end it early. When the different tenders read are still fewer than IREPS's count, the
+ * day's pages are read again (readPagesAgain), up to SEARCH_READ_AGAIN_PASSES times, until every tender is read or
+ * a reading finds no new one; then the shortfall is said.
+ * `problem`: why the day was not read in full (a page DocLink does not recognise, an HTTP error, another search, an
+ * answer that stays another page, fewer tenders read than IREPS's count, a page IREPS did not answer at all); the
+ * rows read before it are still returned. `unanswered`: IREPS stopped answering (no answer in time, or not reached)
+ * after the first page (2.5); the day's first page not answered is thrown, as before.
  */
 async function readClosingDay(run, form, day, { tenderNo = '', label = '' } = {}) {
   const what = `Search Tender ${fmtDate(day)}`;
   const out = { rows: [], pages: 0, read: 0, problem: '', unanswered: false };
   const seen = new Set();
-  let outside = 0;
-  /** A page's rows: each tender once; this vendor's tenders that close that day are kept. */
+  // for the day's log line: what reading the day took beyond its pages
+  const stats = { outside: 0, repeated: 0, otherPage: 0, readings: 0, foundAgain: 0 };
+  /** A page's rows: each tender once; this vendor's tenders that close that day are kept. -> how many were new */
   const take = (found, pageUrl) => {
+    let fresh = 0;
     for (const r of found) {
       const key = `${r.tenderNo}|${r.nitId}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      fresh++;
       const d = closingDay(r.closingDate);
-      if (!d || d.getTime() !== day.getTime()) { outside++; continue; }
+      if (!d || d.getTime() !== day.getTime()) { stats.outside++; continue; }
       if (r.offer || r.links.financialTabulation || r.links.commercialTabulation) out.rows.push({ ...r, pageUrl });
     }
     out.read = seen.size;
+    return fresh;
   };
   const anotherSearch = (detail) => describeError('TENDER_SEARCH_SHORT', { detail: `${detail}, so another search in this IREPS session replaced this one` }).message;
-  /** Read result page `pageNo` again through `doc`'s page links: true when its rows were taken. */
-  const readAgain = async (doc, pageNo, relativeTo) => {
-    const url = resultPageLink(doc, pageNo);
-    if (!url) return false;
-    let again;
-    try {
-      again = await irepsFetch(run.base, url, { relativeTo });
-    } catch (e) {
-      if (!IREPS_DOWN_CODES.has(e.code)) throw e;
-      return false; // not answered: the day says the page could not be read again
-    }
-    assertSession(again);
-    out.pages++;
-    if (again.status !== 200) return false;
-    const againDoc = parseHtml(again.text());
-    const rows = classifySearchResponse(againDoc) === 'results' ? parseSearchTenderRows(againDoc) : [];
-    if (rows.length) take(rows, again.url);
-    return rows.length > 0;
-  };
   const pageLinks = new Map(); // page number -> { url, relativeTo }: the page links IREPS showed on the pages read
   const ahead = new Map(); // page number -> its answer (a promise), asked for before the page is read
+  /** Result pages under way at once: one once IREPS mixed up pages asked for together (run.searchOnePageAtATime). */
+  const atOnce = () => (run.searchOnePageAtATime ? 1 : SEARCH_PAGES_AT_ONCE);
   /** Ask for result page `n` before it is read, through a link IREPS showed: with no link shown yet, it waits. */
   const askAhead = (n, link = pageLinks.get(n)) => {
-    if (ahead.has(n) || !link || n > MAX_SEARCH_PAGES) return;
+    if (ahead.has(n) || !link?.url || n > MAX_SEARCH_PAGES) return;
     const answer = irepsFetch(run.base, link.url, { relativeTo: link.relativeTo });
     answer.catch(() => {}); // the answer of a page after the one the day stops at is not read: no error
     ahead.set(n, answer);
@@ -1149,30 +1150,125 @@ async function readClosingDay(run, form, day, { tenderNo = '', label = '' } = {}
       return null;
     }
   };
+  /**
+   * What an answer to result page `pageNo` holds: { doc, found, shown (IREPS's count, or null), served (the page its
+   * links mark as shown, or null), url }; { none } for IREPS's own "No Results Found" answering the search itself
+   * (`search`); { problem } for an answer that is not a result page of this day.
+   */
+  const examine = (res, pageNo, { search = false } = {}) => {
+    assertSession(res);
+    if (res.status !== 200) return { problem: listFailed(`${what} page ${pageNo}`, res.status).message };
+    out.pages++;
+    const doc = parseHtml(res.text());
+    const kind = classifySearchResponse(doc);
+    if (kind === 'none' && search) return { none: true };
+    const found = kind === 'results' ? parseSearchTenderRows(doc) : [];
+    if (!found.length) return { problem: pageNotRecognised(`${what} page ${pageNo}`, doc).message };
+    const dated = found.map((r) => closingDay(r.closingDate)).filter(Boolean);
+    if (dated.length && !dated.some((d) => d.getTime() === day.getTime())) {
+      return { problem: anotherSearch(`${what} page ${pageNo}: none of its tenders closes on ${fmtDate(day)}`) };
+    }
+    return { doc, found, shown: searchResultsTotal(doc), served: shownResultPage(doc), url: res.url };
+  };
+  /**
+   * The answer to result page `pageNo` (`request`, a promise of it), examined. An answer IREPS marks as another page
+   * is not taken: page `pageNo` is asked for again on its own (no other request of the day under way), through `link`
+   * or the wrong answer's own link to it, up to WRONG_PAGE_RETRIES times. When the page asked for on its own is right,
+   * asking for pages together is what mixed them up, so the rest of the run asks for one page at a time.
+   * -> examine()'s result ({ problem } when the answer stays another page), or null when IREPS did not answer.
+   */
+  const pageAnswer = async (pageNo, request, link = null, opts = {}) => {
+    let res = await answerOf(pageNo, request);
+    for (let tries = 0; res; tries++) {
+      const page = examine(res, pageNo, opts);
+      if (page.problem || page.none || page.served === null || page.served === pageNo) {
+        if (tries && page.served === pageNo && !run.searchOnePageAtATime) {
+          run.searchOnePageAtATime = true;
+          log('Search', `${what}: page ${pageNo} asked for on its own is the right page, so IREPS mixed up the pages asked for together; the rest of this run asks for one page at a time`, 'warn');
+        }
+        return page;
+      }
+      stats.otherPage++;
+      if (tries >= WRONG_PAGE_RETRIES) {
+        return { problem: describeError('TENDER_SEARCH_SHORT', { detail: `${what}: IREPS answered page ${page.served} each time page ${pageNo} was asked for` }).message };
+      }
+      log('Search', `${what}: IREPS answered page ${page.served} when page ${pageNo} was asked for; page ${pageNo} is asked for again on its own`, 'warn');
+      const again = link || { url: resultPageLink(page.doc, pageNo), relativeTo: page.url };
+      await Promise.allSettled(ahead.values());
+      res = await answerOf(pageNo, irepsFetch(run.base, again.url, { relativeTo: again.relativeTo }));
+    }
+    return null;
+  };
+  /** Read result page `pageNo` again, on its own, through `doc`'s page links: true when its rows were taken. */
+  const readAgain = async (doc, pageNo, relativeTo) => {
+    const url = resultPageLink(doc, pageNo);
+    if (!url) return false;
+    await Promise.allSettled(ahead.values());
+    let again;
+    try {
+      again = await irepsFetch(run.base, url, { relativeTo });
+    } catch (e) {
+      if (!IREPS_DOWN_CODES.has(e.code)) throw e;
+      return false; // not answered: the day says the page could not be read again
+    }
+    const page = examine(again, pageNo);
+    if (page.problem || (page.served !== null && page.served !== pageNo)) return false;
+    take(page.found, page.url);
+    return true;
+  };
   const started = Date.now();
   let total = null;
   let perPage = 0;
   let prevSig = '';
-  try {
-    let res = await answerOf(1, irepsFetch(run.base, form.action, { method: 'POST', form: closingDaySearchBody(form, day, { tenderNo }), relativeTo: form.pageUrl || undefined }));
-    for (let pageNo = 1; res; pageNo++) {
-      assertSession(res);
-      if (res.status !== 200) { out.problem = listFailed(`${what} page ${pageNo}`, res.status).message; break; }
-      out.pages++;
-      const doc = parseHtml(res.text());
-      const kind = classifySearchResponse(doc);
-      if (kind === 'none' && pageNo === 1) break; // IREPS's own "No Results Found": nothing closed that day
-      const found = kind === 'results' ? parseSearchTenderRows(doc) : [];
-      if (!found.length) { out.problem = pageNotRecognised(`${what} page ${pageNo}`, doc).message; break; }
-      const sig = found.map((r) => `${r.tenderNo}|${r.nitId}`).join(',');
-      if (sig === prevSig) break; // the same page again: the count check below says what was not read
-      prevSig = sig;
-      const dated = found.map((r) => closingDay(r.closingDate)).filter(Boolean);
-      if (dated.length && !dated.some((d) => d.getTime() === day.getTime())) {
-        out.problem = anotherSearch(`${what} page ${pageNo}: none of its tenders closes on ${fmtDate(day)}`);
-        break;
+  let last = null; // the last result page read ({ doc, url }): its page links lead to the others
+  /** The day's last result page by IREPS's count (0 while it is not known). */
+  const lastPage = () => (total !== null && perPage ? Math.ceil(total / perPage) : 0);
+  /**
+   * The day's result pages read again from the first, through the page links IREPS showed (only the page number
+   * changed for a page it showed no link to): the first time `atOnce()` at a time, the second one page at a time, as
+   * a browser asks for them. Each answer is checked as in the first reading; it stops once the day has as many
+   * different tenders as IREPS's count, or at an answer that stops the day (out.problem says why).
+   */
+  const readPagesAgain = async (reading) => {
+    const linkTo = (n) => pageLinks.get(n) || { url: resultPageLink(last.doc, n), relativeTo: last.url };
+    const width = reading === 1 ? atOnce() : 1;
+    log('Search', `${what}: ${out.read} of ${total} tender(s) read over its pages; its ${lastPage()} page(s) are read again${width === 1 ? ', one page at a time' : ''} (${reading} of ${SEARCH_READ_AGAIN_PASSES})`);
+    for (let n = 1; n <= lastPage() && out.read < total; n++) {
+      for (let m = n; m < n + width && m <= lastPage(); m++) askAhead(m, linkTo(m));
+      const asked = ahead.get(n);
+      ahead.delete(n);
+      if (!asked) {
+        out.problem = describeError('TENDER_SEARCH_SHORT', { detail: `${what}: page ${n} could not be asked for again, as no page shows a link to it` }).message;
+        return;
       }
-      const shown = searchResultsTotal(doc);
+      const page = await pageAnswer(n, asked, linkTo(n));
+      if (!page) return; // IREPS stopped answering: answerOf says so
+      if (page.problem) { out.problem = page.problem; return; }
+      if (page.shown !== null && page.shown !== total) {
+        if (Math.abs(page.shown - total) > perPage) {
+          out.problem = anotherSearch(`${what} page ${n}: IREPS's count changed from ${total} to ${page.shown}`);
+          return;
+        }
+        log('Search', `${what} page ${n}: IREPS's count changed from ${total} to ${page.shown} while its pages were read again`);
+        total = page.shown;
+      }
+      take(page.found, page.url);
+      last = { doc: page.doc, url: page.url };
+      for (const [k, url] of resultPageLinks(page.doc)) pageLinks.set(k, { url, relativeTo: page.url });
+      run.onProgress?.(`Searching IREPS tenders closing on ${fmtDate(day)}${label} again for the ${Math.max(total - out.read, 0)} tender(s) not read: page ${n} of ${lastPage()}...`);
+    }
+  };
+  try {
+    const search = irepsFetch(run.base, form.action, { method: 'POST', form: closingDaySearchBody(form, day, { tenderNo }), relativeTo: form.pageUrl || undefined });
+    let page = await pageAnswer(1, search, null, { search: true });
+    for (let pageNo = 1; page; pageNo++) {
+      if (page.problem) { out.problem = page.problem; break; }
+      if (page.none) break; // IREPS's own "No Results Found": nothing closed that day
+      const { doc, found, shown, served } = page;
+      const sig = found.map((r) => `${r.tenderNo}|${r.nitId}`).join(',');
+      // the same page again, and its links do not say which page it is: the count check below says what was not read
+      if (served === null && sig === prevSig) break;
+      prevSig = sig;
       if (pageNo === 1) [total, perPage] = [shown, found.length];
       else if (shown !== null && total !== null && shown !== total) {
         if (Math.abs(shown - total) > perPage) {
@@ -1180,25 +1276,45 @@ async function readClosingDay(run, form, day, { tenderNo = '', label = '' } = {}
           break;
         }
         log('Search', `${what} page ${pageNo}: IREPS's count changed from ${total} to ${shown} while its pages were read${shown < total ? `; page ${pageNo - 1} is read again` : ''}`);
-        if (shown < total && !(await readAgain(doc, pageNo - 1, res.url))) {
+        if (shown < total && !(await readAgain(doc, pageNo - 1, page.url))) {
           // carry on with the day, but a tender that slipped onto the page before may not have been read
           out.problem = out.problem || describeError('TENDER_SEARCH_SHORT', { detail: `${what}: page ${pageNo - 1} could not be read again after IREPS's count changed from ${total} to ${shown}` }).message;
         }
         total = shown;
       }
-      take(found, res.url);
-      for (const [n, url] of resultPageLinks(doc)) pageLinks.set(n, { url, relativeTo: res.url });
-      run.onProgress?.(`Searching IREPS tenders closing on ${fmtDate(day)}${label}: page ${pageNo}${total && perPage ? ` of ${Math.ceil(total / perPage)}` : ''}...`);
-      const next = nextResultPage(doc, pageNo);
+      stats.repeated += found.length - take(found, page.url);
+      last = { doc, url: page.url };
+      for (const [n, url] of resultPageLinks(doc)) pageLinks.set(n, { url, relativeTo: page.url });
+      run.onProgress?.(`Searching IREPS tenders closing on ${fmtDate(day)}${label}: page ${pageNo}${lastPage() ? ` of ${lastPage()}` : ''}...`);
+      let next = nextResultPage(doc, pageNo);
+      if (!next && pageNo < lastPage() && resultPageLinks(doc).size) {
+        // IREPS's count gives more pages than this page links to: the next one through this page's own links with only
+        // the page number changed (as a page is read again), never "the day ends here". (A page with no page links at
+        // all ends the day: the count check below says what was not read.)
+        next = resultPageLink(doc, pageNo + 1);
+        log('Search', `${what}: page ${pageNo} shows no link to page ${pageNo + 1}, but IREPS's count gives ${lastPage()} pages; page ${pageNo + 1} is asked for through the page's other links`, 'warn');
+      }
       if (!next) break;
       if (pageNo >= MAX_SEARCH_PAGES) { log('Search', `${what}: stopped at the ${MAX_SEARCH_PAGES}-page limit`, 'warn'); break; }
       // the next page through the link this page shows (unless it was asked for already), and the pages after it
-      // whose links IREPS has shown, up to SEARCH_PAGES_AT_ONCE under way
-      askAhead(pageNo + 1, { url: next, relativeTo: res.url });
-      for (let n = pageNo + 2; n <= pageNo + SEARCH_PAGES_AT_ONCE; n++) askAhead(n);
+      // whose links IREPS has shown, up to atOnce() under way
+      const link = { url: next, relativeTo: page.url };
+      askAhead(pageNo + 1, link);
+      for (let n = pageNo + 2; n <= pageNo + atOnce(); n++) askAhead(n);
       const asked = ahead.get(pageNo + 1);
       ahead.delete(pageNo + 1);
-      res = await answerOf(pageNo + 1, asked);
+      page = await pageAnswer(pageNo + 1, asked, link);
+    }
+    // fewer different tenders than IREPS's count after its last page: its pages are read again for the others (an
+    // answer of one page shows no page links to read it again by)
+    for (let reading = 1; reading <= SEARCH_READ_AGAIN_PASSES && !out.problem && last && pageLinks.size && total !== null && out.read < total; reading++) {
+      await Promise.allSettled(ahead.values());
+      ahead.clear();
+      const before = out.read;
+      await readPagesAgain(reading);
+      stats.readings = reading;
+      stats.foundAgain += out.read - before;
+      if (out.read === before) break; // a reading that finds no new tender: another one would not either
     }
   } finally {
     // a page asked for after the one the day stopped at is waited for, its answer unread: the IREPS form lock is
@@ -1206,9 +1322,16 @@ async function readClosingDay(run, form, day, { tenderNo = '', label = '' } = {}
     await Promise.allSettled(ahead.values());
   }
   if (!out.problem && total !== null && out.read < total) {
-    out.problem = describeError('TENDER_SEARCH_SHORT', { detail: `${what}: IREPS lists ${total} tender(s), ${out.read} were read` }).message;
+    const readings = stats.readings ? ` after its pages were read ${stats.readings + 1} times` : '';
+    out.problem = describeError('TENDER_SEARCH_SHORT', { detail: `${what}: IREPS lists ${total} tender(s), ${out.read} were read${readings}` }).message;
   }
-  log('Search', `${what}: ${out.read}${total !== null ? ` of ${total}` : ''} tender(s) over ${out.pages} page(s) in ${Math.round((Date.now() - started) / 1000)} s, ${out.rows.length} of this vendor${outside ? `; ${outside} with another closing date skipped` : ''}`);
+  const notes = [
+    stats.outside && `${stats.outside} with another closing date skipped`,
+    stats.repeated && `${stats.repeated} repeated from an earlier page`,
+    stats.otherPage && `${stats.otherPage} answer(s) were another page than the one asked for`,
+    stats.readings && `pages read again ${stats.readings} time(s), ${stats.foundAgain} more tender(s) found`,
+  ].filter(Boolean);
+  log('Search', `${what}: ${out.read}${total !== null ? ` of ${total}` : ''} tender(s) over ${out.pages} page(s) in ${Math.round((Date.now() - started) / 1000)} s, ${out.rows.length} of this vendor${notes.length ? `; ${notes.join('; ')}` : ''}`);
   return out;
 }
 

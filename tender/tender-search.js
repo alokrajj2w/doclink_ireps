@@ -256,6 +256,21 @@ export function resultPageLink(doc, n) {
   return links.get(n) || (first ? first.replace(/([?&]pageNo=)\d+/i, `$1${n}`) : '');
 }
 
+/**
+ * The result page this page is, as IREPS says it: it draws the link of the page shown red (color:#FF3333) and the
+ * other page links blue (#0033FF), 20 Nov 2026 capture. -> that page number, or null when no page link is marked (an
+ * answer of one page shows no page links).
+ */
+export function shownResultPage(doc) {
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href') || '';
+    if (!/advancedSearch\.do/i.test(href) || !/#ff3333/i.test(a.getAttribute('style') || '')) continue;
+    const n = Number(qparam(href, 'pageNo'));
+    if (n > 0) return n;
+  }
+  return null;
+}
+
 /** Open the live Search Tender form (POST searchParam=showPage, as IREPS does; else a GET): readSearchForm + pageUrl. */
 export async function loadForm(base) {
   // IREPS opens the form with POST searchParam=showPage; fall back to a plain GET.
