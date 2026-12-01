@@ -242,7 +242,7 @@ async function uploadViaGateway(doc, deps) {
   if (problem) throw new EcmError(ECM_ERROR.NOT_CONFIGURED, { detail: problem });
   if (!Object.values(ECM_KIND).includes(doc.kind)) throw new Error(`Unsupported ECM kind: ${doc.kind}`);
   // one document per tender with its PDFs as attachments: the gateway cannot add to a document yet
-  if (isGroupedKind(doc.kind)) throw new EcmError(ECM_ERROR.REJECTED, { detail: `${doc.kind} documents (one per tender, PDFs as attachments) need the direct ECM upload (config.json "ecmBackendAws": false)` });
+  // if (isGroupedKind(doc.kind)) throw new EcmError(ECM_ERROR.REJECTED, { detail: `${doc.kind} documents (one per tender, PDFs as attachments) need the direct ECM upload (config.json "ecmBackendAws": false)` });
   const account = doc.account || {};
   if (!account.irepsAccountId && !account.operatingUnit) {
     throw new EcmError(ECM_ERROR.ACCOUNT_UNKNOWN, { detail: "the IREPS account could not be verified" });
