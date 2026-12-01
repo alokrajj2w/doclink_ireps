@@ -373,6 +373,71 @@ function failureTitle(code) {
   return described.code === code ? described.title : String(code);
 }
 
+// ---------------------------------------------------------------- bill upload gateway calls
+
+/**
+ * Fetch invoice metadata for a receipt through the Recon Engine's gateway.
+ * POST /api/ecm/invoice → { result } where result is the raw ECM automation answer;
+ * the caller passes it through invoiceRecords() / normaliseInvoice() to normalise it.
+ */
+export async function gatewayRetrieveInvoice(key, deps = {}) {
+  await loadReconConfig();
+  const baseUrl = RECON_CONFIG.baseUrl;
+  const path = "/api/ecm/invoice";
+  const problem = reconConfigProblem(baseUrl, deps.hostPermissions || manifestHostPermissions(), path);
+  if (problem) throw new EcmError(ECM_ERROR.NOT_CONFIGURED, { detail: problem });
+  const payload = { customer_po: String(key.customerPO), customer_po_sr_no: String(key.customerPOSrNo), invoice_quantity: String(key.invoiceQuantity) };
+  const { response, body: answer } = await gatewayRequest(`${baseUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), credentials: "include" }, RECON_CONFIG.timeoutMs, deps);
+  if (!response.ok || !answer || !("result" in answer)) throw gatewayError(response, answer);
+  return answer.result;
+}
+
+/**
+ * Find bill upload documents across all ECM sites through the Recon Engine's gateway.
+ * GET /api/ecm/bill-documents?invoice_number=&po_number= → { documents: [{kind, uid, title, filename, others}] }
+ * Returns the documents array directly (one entry per bill document kind).
+ */
+export async function gatewayFindBillDocuments({ invoiceNumber, poNumber }, deps = {}) {
+  await loadReconConfig();
+  const baseUrl = RECON_CONFIG.baseUrl;
+  const params = new URLSearchParams();
+  if (invoiceNumber) params.set("invoice_number", String(invoiceNumber));
+  if (poNumber) params.set("po_number", String(poNumber));
+  const path = `/api/ecm/bill-documents?${params}`;
+  const { response, body: answer } = await gatewayRequest(`${baseUrl}${path}`, { credentials: "include" }, RECON_CONFIG.timeoutMs, deps);
+  if (!response.ok || !answer || !Array.isArray(answer.documents)) throw gatewayError(response, answer);
+  return answer.documents;
+}
+
+/**
+ * Download one bill document's PDF through the Recon Engine's gateway.
+ * GET /api/ecm/documents/{uid}/content → { bytes: Uint8Array, contentType, filename }
+ * Uses a plain fetch (not gatewayRequest) so the binary body is not JSON-parsed.
+ */
+export async function gatewayFetchBillDocument(uid, deps = {}) {
+  await loadReconConfig();
+  const baseUrl = RECON_CONFIG.baseUrl;
+  const url = `${baseUrl}/api/ecm/documents/${encodeURIComponent(uid)}/content`;
+  const fetchFn = deps.fetch || fetch;
+  let response;
+  try {
+    response = await fetchFn(url, { cache: "no-store", credentials: "include" });
+  } catch (error) {
+    throw new EcmError(ECM_ERROR.UNAVAILABLE, { detail: `could not reach ${new URL(url).origin}` });
+  }
+  if (!response.ok) {
+    let errBody = null;
+    try { errBody = await response.json(); } catch {}
+    throw gatewayError(response, errBody);
+  }
+  const disposition = response.headers.get("content-disposition") || "";
+  const contentType = response.headers.get("content-type") || "application/octet-stream";
+  const fnMatch = /filename\*=UTF-8''([^;]+)/i.exec(disposition) || /filename="([^"]+)"/i.exec(disposition);
+  const filename = fnMatch ? decodeURIComponent(fnMatch[1]) : uid;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return { bytes, contentType, filename };
+}
+
 /**
  * One line for a batch, e.g. "ECM (Hosur): 3 saved, 1 already there, 1 saved locally instead".
  * @param {{ ecm?: object|null }[]} items   document-downloader snapshot items

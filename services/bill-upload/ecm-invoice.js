@@ -20,7 +20,7 @@
 import { loadEcmConfig, ECM_CONFIG, isDirectEcm } from "../ecm-config.js";
 import { callEcmAutomation, searchEcm, fetchEcmBlob, nxqlLiteral } from "../ecm-direct.js";
 import { ECM_SITES, TYPE_PROPERTY, ECM_FIELDS } from "../ecm-catalog.js";
-import { EcmError } from "../ecm-service.js";
+import { EcmError, gatewayRetrieveInvoice, gatewayFindBillDocuments, gatewayFetchBillDocument } from "../ecm-service.js";
 import { IrepsError } from "../ireps-api.js";
 import { BILL_ERROR } from "./bill-upload-api.js";
 
@@ -172,12 +172,19 @@ async function requireDirectEcm() {
  * @param {{ fetch?: typeof fetch, hostPermissions?: string[], automation?: typeof callEcmAutomation }} [deps]
  */
 export async function retrieveInvoice(key, deps = {}) {
-  const automation = deps.automation || callEcmAutomation;
-  if (!deps.automation) await requireDirectEcm();
+  await loadEcmConfig();
   const params = { customerPO: String(key.customerPO), customerPOSrNo: String(key.customerPOSrNo), invoiceQuantity: String(key.invoiceQuantity) };
   let answer;
   try {
-    answer = await automation(RETRIEVE_INVOICE_OPERATION, params, deps);
+    if (deps.automation) {
+      // test injection: use the provided automation function directly
+      answer = await deps.automation(RETRIEVE_INVOICE_OPERATION, params, deps);
+    } else if (isDirectEcm()) {
+      answer = await callEcmAutomation(RETRIEVE_INVOICE_OPERATION, params, deps);
+    } else {
+      // gateway mode (ecmBackendAws: true): call the Recon Engine's ECM proxy
+      answer = await (deps.gatewayRetrieveInvoice || gatewayRetrieveInvoice)(key, deps);
+    }
   } catch (error) {
     throw ecmUnavailable(error);
   }
@@ -229,6 +236,20 @@ export function billDocumentsQuery({ kinds, field, value, env = ECM_CONFIG.env }
  *          one entry per BILL_DOCUMENTS type, uid null when the ECM has none
  */
 export async function findBillDocuments({ invoiceNumber, poNumber }, deps = {}) {
+  await loadEcmConfig();
+  if (!deps.searchEcm && !isDirectEcm()) {
+    // gateway mode: single cross-site call instead of direct NXQL queries
+    try {
+      const raw = await (deps.gatewayFindBillDocuments || gatewayFindBillDocuments)({ invoiceNumber, poNumber }, deps);
+      return BILL_DOCUMENTS.map((document) => {
+        const entry = raw.find((e) => e.kind === document.kind) || {};
+        return { document, uid: entry.uid ?? null, title: entry.title ?? null, filename: entry.filename ?? null, others: entry.others ?? 0 };
+      });
+    } catch (error) {
+      throw ecmUnavailable(error);
+    }
+  }
+  // direct mode (or test injection via deps.searchEcm)
   const search = deps.searchEcm || searchEcm;
   if (!deps.searchEcm) await requireDirectEcm();
   const byInvoice = BILL_DOCUMENTS.filter((d) => d.by === "invoice").map((d) => d.kind);
@@ -252,6 +273,11 @@ export async function findBillDocuments({ invoiceNumber, poNumber }, deps = {}) 
 /** The file of one ECM document. */
 export async function fetchBillDocument(uid, deps = {}) {
   try {
+    await loadEcmConfig();
+    if (!deps.fetchEcmBlob && !isDirectEcm()) {
+      // gateway mode: stream through the Recon Engine instead of hitting Nuxeo directly
+      return await (deps.gatewayFetchBillDocument || gatewayFetchBillDocument)(uid, deps);
+    }
     return await (deps.fetchEcmBlob || fetchEcmBlob)(uid, deps);
   } catch (error) {
     throw ecmUnavailable(error);
