@@ -498,6 +498,25 @@ export async function runEcmDirectTests({ test, assert, eq }) {
     assert(fetch.calls.some((c) => c.path === "/nuxeo/api/v1/id/g-1/@blob/files:files/1/file" && c.headers.Range), "files:files/1 read back");
   });
 
+  await test("ECM direct: the Financial Tabulation is one grouped vft document per tender, \"<T> - Financial Tabulation\": the first PDF creates it, a later one is attached to it", async () => {
+    const TAB = (filename) => ({ ...IC, kind: ECM_KIND.FINANCIAL_TABULATION, filename, title: "T-1 - Financial Tabulation", fields: { tender_number: "T-1", tender_date: "09/11/2026" } });
+    fresh();
+    const empty = fakeNuxeo();
+    await uploadToNuxeo(TAB("Financial_Tabulation_T-1.pdf"), { fetch: empty, hostPermissions: HOSTS });
+    const props = JSON.parse(empty.creates()[0].body).properties;
+    eq(JSON.stringify([empty.creates().length, props["InvoiceCertificateSchema:type"], props["dc:title"]]), JSON.stringify([1, "vft", "T-1 - Financial Tabulation"]), "created as vft, the PDF as its main file");
+    const lookup = empty.calls.find((c) => c.query && c.query.includes("dc:title"));
+    eq(lookup.query, groupDocumentQuery({ kind: "vft", folderUid: ECM_SITES.TEST.hosur.folderIds.tenders, title: "T-1 - Financial Tabulation", values: { tender_number: "T-1", tender_date: "2026-11-09" } }), "looked up as the tender's one document");
+
+    fresh();
+    const tab = groupDoc("T-1 - Financial Tabulation", "Financial_Tabulation_T-1.pdf", []);
+    tab.properties["InvoiceCertificateSchema:type"] = "vft";
+    const fetch = fakeNuxeo({ existing: [tab] });
+    const added = await uploadToNuxeo(TAB("Financial_Tabulation_T-1_2.pdf"), { fetch, hostPermissions: HOSTS });
+    eq(JSON.stringify([added.uid, fetch.creates().length]), JSON.stringify(["g-1", 0]), "no new document");
+    eq(fetch.stored.get("g-1").files.map((f) => f.name).join(), "Financial_Tabulation_T-1_2.pdf", "attached to the tender's Financial Tabulation document");
+  });
+
   await test("ECM direct: a PDF already in the tender's document (main file or attachment, by name) is not added again", async () => {
     for (const name of ["NIT_T-1.pdf", "Attachment_01_A.pdf"]) {
       fresh();

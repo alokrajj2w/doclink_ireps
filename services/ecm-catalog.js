@@ -79,21 +79,21 @@ export const ECM_KINDS = Object.freeze({
   poCopy: { fields: ["customer_po_number"], required: ["customer_po_number"], location: "inputs", code: "PO", title: "{customer_po_number} - PO" },
   modificationAdvise: { fields: ["customer_po_number", "modification_advise_number", "tender_number"], required: ["customer_po_number", "modification_advise_number"], location: "inputs", code: "MA", title: "{modification_advise_number} - MA" },
   // grouped (group: true, see groupKind): "<T> - NIT" (tender PDF + its attached documents),
-  // "<T> - LOA" (every Advance Acceptance Letter), "<T> - Result" (Financial Tabulation)
+  // "<T> - LOA" (every Advance Acceptance Letter), "<T> - Financial Tabulation" (vft; "<T> - Result" up to 1.7.9)
   // an NIT also carries its published date when the run knows it (tender/tender-ecm.js); it describes the NIT
   // without identifying it, so an NIT stored before the ECM had the property is still found
   nit: groupKind("NIT", { fields: ["tender_number", "tender_date", "published_date"], details: ["published_date"] }),
   loi: groupKind("LOA", { fields: ["tender_number", "tender_date", "loi_number", "loi_date"] }),
-  tenderResult: groupKind("Result"), // the ECM's type "Tender Result" (vocabulary invoice_certificate_document_types)
+  tenderResult: groupKind("Result"), // the ECM's "Tender Result": unused since 1.8.0 (the PROD ECM has no such type; the Financial Tabulation is vft); kept in step with the gateway
   nbsp: tenderKind("NBSP"),
   extension: tenderKind("Extension"),
   crp: tenderKind("CRP"),
   co: tenderKind("CO"),
-  vft: tenderKind("Financial Tabulation"), // no longer used by DocLink (Financial Tabulation -> tenderResult); kept in step with the gateway
+  vft: groupKind("Financial Tabulation"), // the Financial Tabulation since 1.8.0 (the ECM's "View Financial Tabulation"); the gateway's document_kinds.toml must group it too
   vct: tenderKind("Commercial Tabulation")
 });
 
-/** True for a kind kept as one ECM document per tender (nit, loi, tenderResult). */
+/** True for a kind kept as one ECM document per tender (nit, loi, vft, tenderResult). */
 export const isGroupedKind = (kind) => Boolean(ECM_KINDS[kind] && ECM_KINDS[kind].group);
 
 /**

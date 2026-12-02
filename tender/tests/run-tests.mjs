@@ -1201,7 +1201,7 @@ test('ECM: each tender category maps to its ECM kind with the tender number and 
   assert.equal(doc('ATTACHMENTS', { id: 'x', meta: {} }).kind, 'nit');
   assert.deepEqual([doc('CORRIGENDA', { id: '1204920', meta: { title: '1' } }).kind, doc('NEGOTIATION', { id: '1' }).kind, doc('COUNTER_OFFER', { id: '1' }).kind, doc('CORRESPONDENCE', { id: '1', meta: { title: 'Withdrawal' } }).kind], ['extension', 'nbsp', 'co', 'crp']);
   assert.deepEqual(doc('LOA', { id: '1461928', meta: { docDate: '04/10/2026' } }), { kind: 'loi', title: '29263265 - LOA', fields: { tender_number: '29263265', tender_date: '09/11/2026 15:00' } }, 'grouped: every LOA letter goes into "<T> - LOA"');
-  assert.deepEqual(doc('FINANCIAL_TABULATION', { id: 'x' }), { kind: 'tenderResult', title: '29263265 - Result', fields: { tender_number: '29263265', tender_date: '09/11/2026 15:00' } }, 'the Financial Tabulation is the tender\'s Result (ECM type "Tender Result")');
+  assert.deepEqual(doc('FINANCIAL_TABULATION', { id: 'x' }), { kind: 'vft', title: '29263265 - Financial Tabulation', fields: { tender_number: '29263265', tender_date: '09/11/2026 15:00' } }, 'grouped: the Financial Tabulation is the tender\'s "<T> - Financial Tabulation", type vft (the ECM\'s "View Financial Tabulation")');
   assert.deepEqual([doc('COMMERCIAL_TABULATION', { id: 'x' }).kind, doc('COMMERCIAL_TABULATION', { id: 'x' }).title], ['vct', '29263265 - Commercial Tabulation']);
   // the download check looks only single-file kinds up in the ECM (a grouped title says nothing about one PDF)
   assert.deepEqual(['TENDER_PDF', 'ATTACHMENTS', 'LOA', 'FINANCIAL_TABULATION'].map((c) => tecm.ecmCheckDocumentFor(c, { id: '1', meta: {} }, ctx)), [null, null, null, null]);
@@ -1230,7 +1230,7 @@ test('ECM: Save to Local (the default) never calls the ECM', async () => {
     assert.ok(savedNames().some((n) => n.endsWith('viewNitPdf_5569207.pdf')));
   });
 });
-test('ECM gateway: Save to ECM / S3 files the single-file tender documents in the Hosur folder; NIT, LOA and Result (one document per tender, direct ECM only) and My Offer stay local', async () => {
+test('ECM gateway: Save to ECM / S3 files the single-file tender documents in the Hosur folder; NIT, LOA and the Financial Tabulation (one document per tender, direct ECM only) and My Offer stay local', async () => {
   mk({ tenders: [FULL()], inbox: letters('29263265'), letterAsPdf: true, corres: CORRES });
   store['doclink.saveDestination'] = 'recon';
   await withEcm((p, n) => [201, { uid: `u-${n}`, path: `/FT/x/${n}`, title: p.title, site: 'hosur', deduplicated: false }], async (posts) => {
@@ -1238,7 +1238,7 @@ test('ECM gateway: Save to ECM / S3 files the single-file tender documents in th
     const c = r.categories;
     assert.equal(r.summary.failed, 0);
     const kinds = posts.reduce((m, p) => ({ ...m, [p.kind]: (m[p.kind] || 0) + 1 }), {});
-    assert.deepEqual(kinds, { extension: 2, nbsp: 2, co: 1, crp: 2, vct: 1 }, 'the gateway cannot add PDFs to a document: no nit / loi / tenderResult is posted');
+    assert.deepEqual(kinds, { extension: 2, nbsp: 2, co: 1, crp: 2, vct: 1 }, 'the gateway cannot add PDFs to a document: no nit / loi / vft is posted');
     assert.deepEqual(posts.filter((p) => p.kind === 'vct').map((p) => p.title), ['29263265 - Commercial Tabulation']);
     assert.ok(posts.every((p) => p.account === '833' && p.unit === 'HOSUR' && p.fields.tender_number === '29263265' && p.credentials === 'include'));
     assert.ok(posts.every((p) => Object.keys(p.fields).join() === 'tender_number,tender_date' && p.fields.tender_date === '2026-11-09'), `the tender number and closing date: ${JSON.stringify(posts.map((p) => p.fields))}`);
@@ -1284,7 +1284,7 @@ test('ECM: when the ECM refuses or is down, each document is saved locally inste
   await withEcm((p) => (p.kind === 'crp' ? [400, { detail: { error: 'INVALID_INPUT', detail: 'crp requires tender_number' } }] : [502, { detail: { error: 'ECM_UPSTREAM_ERROR', detail: 'HTTP 500' } }]), async (posts) => {
     const r = await run();
     assert.equal(r.summary.failed, 0, 'nothing is lost');
-    assert.equal(posts.length, 8, 'the single-file kinds; NIT, LOA and Result never reach the gateway');
+    assert.equal(posts.length, 8, 'the single-file kinds; NIT, LOA and the Financial Tabulation never reach the gateway');
     const local = savedNames().map((x) => x.replace('DocLink/HOSUR/Tender_29263265/', ''));
     for (const want of ['NIT_and_Supporting_Documents/viewNitPdf_5569207.pdf', 'Advance_Acceptance_LOA/LOA_29263265.pdf', 'Correspondence/Correspondence_29263265_306789.pdf']) assert.ok(local.includes(want), `missing ${want}:\n${local.join('\n')}`);
     assert.ok(local.some((n) => /^Negotiation\//.test(n)), 'the gateway being down: saved locally');
@@ -1293,7 +1293,7 @@ test('ECM: when the ECM refuses or is down, each document is saved locally inste
     assert.equal(r.categories.negotiation.files[0].ecm.code, 'ECM_UNAVAILABLE');
   });
 });
-test('ECM direct: with ecmBackendAws false every tender document goes straight to the Hosur TEST Tenders folder, NIT / LOA / Result as one document each with the PDFs inside, without the Recon sign-in', async () => {
+test('ECM direct: with ecmBackendAws false every tender document goes straight to the Hosur TEST Tenders folder, NIT / LOA / Financial Tabulation as one document each with the PDFs inside, without the Recon sign-in', async () => {
   mk({ tenders: [FULL()], inbox: letters('29263265'), letterAsPdf: true, corres: CORRES });
   store['doclink.saveDestination'] = 'recon';
   await withDirectEcm(async ({ creates, attaches, docs, gateway }) => {
@@ -1302,7 +1302,7 @@ test('ECM direct: with ecmBackendAws false every tender document goes straight t
     assert.equal(r.summary.failed, 0);
     assert.equal(gateway.length, 0, 'the Recon Engine gateway is not called');
     const kinds = creates.reduce((m, p) => ({ ...m, [p['InvoiceCertificateSchema:type']]: (m[p['InvoiceCertificateSchema:type']] || 0) + 1 }), {});
-    assert.deepEqual(kinds, { nit: 1, loi: 1, tenderResult: 1, extension: 2, nbsp: 2, co: 1, crp: 2, vct: 1 }, 'one NIT, one LOA and one Result document for the tender');
+    assert.deepEqual(kinds, { nit: 1, loi: 1, vft: 1, extension: 2, nbsp: 2, co: 1, crp: 2, vct: 1 }, 'one NIT, one LOA and one Financial Tabulation (vft) document for the tender');
     assert.ok(creates.every((p) => p.folder === 'aa28acbe-add1-49d3-b0ab-16ab1263996c' && p['InvoiceCertificateSchema:tenderNumber'] === '29263265'));
     const byTitle = (title) => [...docs.values()].find((d) => d.props['dc:title'] === title);
     // "<T> - NIT": the tender PDF is the main file (the attachments wait for it), the attached documents its attachments
@@ -1314,9 +1314,10 @@ test('ECM direct: with ecmBackendAws false every tender document goes straight t
     assert.ok(c.attachments.files.every((f) => f.ecm.status === 'stored' && f.ecm.uid === c.tenderPdf.files[0].ecm.uid), 'every attachment is in the NIT document');
     // "<T> - LOA": the letter id in the file name, so a later letter cannot clash with it
     assert.equal(byTitle('29263265 - LOA').main.name, 'LOA_29263265_1461928.pdf');
-    // "<T> - Result": the Financial Tabulation, type tenderResult ("Tender Result")
-    const result = byTitle('29263265 - Result');
-    assert.deepEqual([result.props['InvoiceCertificateSchema:type'], result.main.name], ['tenderResult', 'Financial_Tabulation_29263265.pdf']);
+    // "<T> - Financial Tabulation": grouped, type vft ("View Financial Tabulation"; the PROD ECM has no "Tender Result")
+    const tabulation = byTitle('29263265 - Financial Tabulation');
+    assert.deepEqual([tabulation.props['InvoiceCertificateSchema:type'], tabulation.main.name], ['vft', 'Financial_Tabulation_29263265.pdf']);
+    assert.equal(byTitle('29263265 - Result'), undefined, 'no "<T> - Result" document any more');
     assert.equal(byTitle('29263265 - Commercial Tabulation').props['InvoiceCertificateSchema:type'], 'vct');
     // the properties the TEST ECM's InvoiceCertificateSchema has (anything else: HTTP 400 "No such property")
     const props = new Set(['dc:title', 'file:content', 'InvoiceCertificateSchema:type', 'InvoiceCertificateSchema:tenderNumber', 'InvoiceCertificateSchema:tenderDate']);
@@ -2246,14 +2247,14 @@ test('Tabulation: the 20 Nov capture of Search Tender (page 2) reads 25 rows, on
   assert.equal(search.nextResultPage(doc, 10), '/epsn/search/advancedSearch.do?advancedSearch=&railwayzone=&dateFrom=19/11/2026&linkVal=department&dateTo=19/11/2026&selectDate=TENDER_OPENING_DATE&count=1214&pageNo=11', '"next"');
   assert.equal(search.nextResultPage(doc, 11), '', 'no link beyond what the page shows');
 });
-test('Tabulation: Save to ECM files the Financial Tabulation as "<tender no> - Result" (tenderResult) and the Commercial one as vct, with the tender number and the search row\'s closing date (Due Date/Time)', async () => {
+test('Tabulation: Save to ECM files the Financial Tabulation as the tender\'s grouped vft document "<tender no> - Financial Tabulation" and the Commercial one as vct, with the tender number and the search row\'s closing date (Due Date/Time)', async () => {
   mk({ tenders: [bid('42263731', { closing: new Date(2026, 9, 23) })] });
   store['doclink.saveDestination'] = 'recon';
   await withDirectEcm(async ({ creates }) => {
     await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 15), to: new Date(2026, 9, 23) });
     await auto.runTabulations({ pdfType: 'commercialTabulation', from: new Date(2026, 9, 15), to: new Date(2026, 9, 23) });
     assert.deepEqual(creates.map((p) => [p['InvoiceCertificateSchema:type'], p['dc:title'], p['InvoiceCertificateSchema:tenderNumber'], p['InvoiceCertificateSchema:tenderDate']]), [
-      ['tenderResult', '42263731 - Result', '42263731', '2026-10-23'],
+      ['vft', '42263731 - Financial Tabulation', '42263731', '2026-10-23'],
       ['vct', '42263731 - Commercial Tabulation', '42263731', '2026-10-23'],
     ]);
     assert.equal(saved.length, 0, 'nothing that went to the ECM is in Downloads');

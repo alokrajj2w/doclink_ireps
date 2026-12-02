@@ -1181,20 +1181,24 @@ settings, sign-in cookie and host permission as section 15:
 | Counter offer | `co` | same | `<tender no> - CO - <letter id>` |
 | LOA (Advance Acceptance Letter) | `loi` | same, plus `loi_number`, `loi_date` | **one document per tender**, `<tender no> - LOA`: every letter in it, as `LOA_<tender no>_<letter id>.pdf` (a printed page, so DocLink names it) |
 | Correspondence | `crp` | same | `<tender no> - CRP - <subject>` |
-| Financial Tabulation | `tenderResult` (ECM "Tender Result") | same | **one document per tender**, `<tender no> - Result` |
+| Financial Tabulation | `vft` (ECM "View Financial Tabulation") | same | **one document per tender**, `<tender no> - Financial Tabulation` |
 | Commercial Tabulation | `vct` | same | `<tender no> - Commercial Tabulation` |
 
 **Type labels.** DocLink sends only the type id (`InvoiceCertificateSchema:type`: `nit`,
-`poCopy`, `loi`, `modificationAdvise`, `tenderResult`, `vct`, ...). The label the ECM shows
+`poCopy`, `loi`, `modificationAdvise`, `vft`, `vct`, ...). The label the ECM shows
 under "Document type" comes from the ECM's vocabulary `invoice_certificate_document_types`
 and is changed there by the ECM admin, not in DocLink. Wanted labels (Wabtec, 05/11/2026):
 `nit` NIT, `poCopy` PO, `loi` LOA, `modificationAdvise` MA, `tenderResult` Results,
 `vct` Commercial Tabulation (today: "Tender NIT", "Advance Acceptance Letter",
 "Tender Result", "View Commercial Tabulation"). Renaming a label leaves the ids and every
-stored document as they are.
+stored document as they are. Since 1.8.0 the Financial Tabulation is `vft` ("View
+Financial Tabulation"), no longer `tenderResult`: the PROD ECM's vocabulary has no
+`tenderResult` (read on 02/12/2026; the TEST ECM has both).
 
-**One document per tender (NIT, LOA, Result).** As the Wabtec team asked on
-29/10/2026 (example tender 38265117: `38265117 - NIT`, `- LOA`, `- Result`). These
+**One document per tender (NIT, LOA, Financial Tabulation).** As the Wabtec team
+asked on 29/10/2026 (example tender 38265117: `38265117 - NIT`, `- LOA`, `- Result`;
+since 1.8.0 the Financial Tabulation's is `- Financial Tabulation`, type `vft`, see
+the type labels above). These
 are the *grouped* kinds of `services/ecm-catalog.js` (`group: true`). The first PDF
 creates the document (its `file:content`). Every later PDF is appended to its
 attachments (`files:files`) by Nuxeo's `Blob.AttachOnDocument`
@@ -1285,8 +1289,8 @@ later ranges that can hold one and takes the best fit. A hint the first range fi
 no row fits leaves the first range's row with the most actions.
 
 The title is `<document number> - <code>`, the codes of the spec's row 4
-(API: "Example Title - IC", "- PO", "- MA", "- NIT", ...; "- LOA" and "- Result"
-as the Wabtec team asked) and the numbers of its row 8 (Title). It is also the ECM
+(API: "Example Title - IC", "- PO", "- MA", "- NIT", ...; "- LOA" as the Wabtec
+team asked) and the numbers of its row 8 (Title). It is also the ECM
 document's `name`. A tender holds several corrigenda and letters, so those (except
 the grouped LOA) add what tells them apart. IC, PO and MA titles come from the kind's template
 (`services/ecm-catalog.js`, and the gateway's `document_kinds.toml`, kept in
@@ -1836,9 +1840,13 @@ So:
   kind, the files tried) - `doclinkLog.download()` in the side panel console.
 * **ECM.** Under Save to: ECM / S3 they go to the unit's Tenders folder with
   `tenderNumber` and `tenderDate` (section 16): the Financial Tabulation as the
-  tender's `<tender no> - Result` document (type `tenderResult`, "Tender Result";
-  direct ECM only), the Commercial one as `vct`. `vft` stays in the catalog, in
-  step with the gateway's `document_kinds.toml`, but DocLink no longer uses it.
+  tender's grouped `<tender no> - Financial Tabulation` document (type `vft`,
+  "View Financial Tabulation"; every Financial Tabulation PDF of the tender in
+  it; direct ECM only, like the NIT and LOA), the Commercial one as `vct`. Up to
+  1.7.9 the grouped document was `<tender no> - Result` (type `tenderResult`,
+  "Tender Result"), a type the PROD ECM does not have; documents stored that way
+  stay as they are. The Recon gateway's `document_kinds.toml` must mark `vft`
+  grouped too (`grouped = true`).
 * **Excluded.** `isExcludedUrl` (`tender/tender-core.js`) refuses any other
   `pdfType` (e.g. a Techno-Commercial Tabulation) and any "techno" file name;
   it reads `pdfType` from a POST body too. Inside an allowed Financial /

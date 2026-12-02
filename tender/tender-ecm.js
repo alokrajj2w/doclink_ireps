@@ -36,9 +36,11 @@ export async function ensureDownloadSignIn() {
 
 /**
  * Tender category (tender-workflows newCategory) -> ECM kind. Categories not listed stay local.
- * NIT, LOA and Result are grouped kinds (services/ecm-catalog.js): one ECM document per tender,
- * "<T> - NIT" (the tender PDF, then its attached documents), "<T> - LOA" (every LOA letter),
- * "<T> - Result" (the Financial Tabulation), each further PDF an attachment of it.
+ * NIT, LOA and the Financial Tabulation are grouped kinds (services/ecm-catalog.js): one ECM
+ * document per tender, "<T> - NIT" (the tender PDF, then its attached documents), "<T> - LOA"
+ * (every LOA letter), "<T> - Financial Tabulation" (type vft, the ECM's "View Financial
+ * Tabulation"), each further PDF an attachment of it. Up to 1.7.9 the Financial Tabulation's was
+ * "<T> - Result", type tenderResult, which the PROD ECM does not have (the user's decision, 2 Dec 2026).
  */
 export const CATEGORY_ECM_KIND = Object.freeze({
   TENDER_PDF: ECM_KIND.NIT,
@@ -48,7 +50,7 @@ export const CATEGORY_ECM_KIND = Object.freeze({
   COUNTER_OFFER: ECM_KIND.COUNTER_OFFER,
   LOA: ECM_KIND.LOI, //                    Advance Acceptance Letter, "<T> - LOA"
   CORRESPONDENCE: ECM_KIND.CRP, //         Correspondence Reply pending
-  FINANCIAL_TABULATION: ECM_KIND.TENDER_RESULT, // "<T> - Result" (ECM type "Tender Result")
+  FINANCIAL_TABULATION: ECM_KIND.FINANCIAL_TABULATION, // "<T> - Financial Tabulation" (vft, grouped)
   COMMERCIAL_TABULATION: ECM_KIND.COMMERCIAL_TABULATION, // vct
 });
 
@@ -75,7 +77,7 @@ export async function savedDestination() {
  * How one tender document is filed in the ECM, or null when its category has no ECM kind.
  * The title is "<tender no> - <kind code>" as "ECM - Download speci-v1" names it
  * ("29263265 - NIT", "29263265 - LOA"; codes in services/ecm-catalog.js). For a grouped kind
- * (NIT, LOA, Result) that is the whole title: every PDF of the kind goes into that one document.
+ * (NIT, LOA, Financial Tabulation) that is the whole title: every PDF of the kind goes into that one document.
  * Other kinds can hold several documents per tender (corrigenda, letters), so those add what
  * tells them apart: "29263265 - Extension - 1", "29263265 - NBSP - 1204920".
  * Only the fields the ECM has for the kind are sent (services/ecm-catalog.js): the tender

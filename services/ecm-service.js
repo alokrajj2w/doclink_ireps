@@ -54,8 +54,8 @@ export const ECM_KIND = Object.freeze({
   EXTENSION: "extension", //     Tender extension / qty change (Corrigendum)
   CRP: "crp", //                 Correspondence Reply pending
   COUNTER_OFFER: "co",
-  FINANCIAL_TABULATION: "vft", // Financial Tabulation (IREPS "View Financial Tabulation"); DocLink files it as TENDER_RESULT
-  TENDER_RESULT: "tenderResult", // "<T> - Result": the Financial Tabulation (ECM type "Tender Result")
+  FINANCIAL_TABULATION: "vft", // Financial Tabulation (IREPS and the ECM: "View Financial Tabulation"), "<T> - Financial Tabulation", one per tender
+  TENDER_RESULT: "tenderResult", // ECM "Tender Result": unused since 1.8.0 (it held the Financial Tabulation as "<T> - Result"; the PROD ECM has no such type)
   COMMERCIAL_TABULATION: "vct" // Commercial Tabulation (IREPS "View Commercial Tabulation")
 });
 
