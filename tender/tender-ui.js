@@ -215,7 +215,8 @@ function renderTabulationResult(pdfType, r) {
   // a tabulation found but not downloaded is "failed" (red), never "nothing new"; one downloaded before says so (1.15)
   const f = found(inRange.filter((x) => !x.notAvailable));
   const text = foundText(n, f) || (t.summary.withTabulation ? 'nothing new' : 'none for these dates');
-  body.append(li(`${name} · closing in these dates`, text, f.failed || t.incomplete ? 'tender-bad' : n ? 'tender-ok' : 'tender-muted', '', t.incomplete || ''));
+  // a day not read in full is a warning under the result (below), not a failure of what was downloaded
+  body.append(li(`${name} · closing in these dates`, text, f.failed ? 'tender-bad' : n ? 'tender-ok' : 'tender-muted', '', t.incomplete || ''));
   const tenderRow = (x) => {
     if (x.notAvailable) {
       body.append(li(`  ${x.tenderNo}`, 'not available yet', 'tender-muted', '', `${x.title || ''}${x.closingDate ? ` · closed ${x.closingDate}` : ''} · IREPS shows no ${name} yet`));
@@ -233,27 +234,41 @@ function renderTabulationResult(pdfType, r) {
     body.append(li(`Earlier tenders waiting for a ${name}`, wText, fe.failed || w.problem ? 'tender-bad' : w.downloaded ? 'tender-ok' : 'tender-muted', '', why));
     for (const x of earlier) tenderRow(x);
   }
-  $('tender-result-tender').textContent = `${name} of tenders closing ${r.range.from} - ${r.range.to}: ${t.listed} tender(s) of this vendor, ${t.summary.withTabulation} with a ${name}`;
+  // the dates searched, or the tender the Tender Number alone found (tender-auto.js runTabulations)
+  const scope = r.byNumber
+    ? `${name} of tender ${r.tenderNo} (found by its number, closing ${r.range.from})`
+    : `${name} of tenders closing ${r.range.from} - ${r.range.to}${r.tenderNo ? `, Tender Number ${r.tenderNo}` : ''}`;
+  $('tender-result-tender').textContent = `${scope}: ${t.listed} tender(s) of this vendor, ${t.summary.withTabulation} with a ${name}`;
   const all = found(t.tenders.filter((x) => !x.notAvailable));
   $('tender-result-totals').textContent = `Downloaded: ${n + (w.downloaded || 0)}${all.failed ? `   Failed: ${all.failed}` : ''}${all.already ? `   Already downloaded: ${all.already}` : ''}   Not available yet: ${t.summary.notAvailable}${w.still ? `   Waiting from earlier dates: ${w.still}` : ''}`;
   $('tender-result-folder').textContent = 'Downloads/DocLink/<unit>/Tender_<no>/Tabulation/';
   $('btn-tender-show').hidden = true;
   $('tender-result').hidden = false;
   $('btn-auto-retry').hidden = true;
-  // the IREPS tender search not read to its end (H4): tenders on the part not read were not looked at
-  const problems = [t.aborted ? `Stopped early: ${t.aborted.message}` : '', t.incomplete ? `The IREPS tender search was not read to the end: ${t.incomplete}` : '',
-    w.problem ? `Tenders of earlier dates waiting for a ${name} were not all checked: ${w.problem}` : ''].filter(Boolean);
-  if (problems.length) {
-    $('tender-error-message').textContent = problems.join('\n');
+  // what was downloaded stands; a list not read in full (H4) and a Tender Number not found are warnings under it
+  const missing = r.tenderNo && !t.listed && !earlier.length
+    ? (r.byNumber
+      ? `Tender ${r.tenderNo} closes on ${r.range.from}, but IREPS Search Tender shows no bid of this vendor on it (no My Offer or tabulation on its row).`
+      : `Tender ${r.tenderNo} is not among this vendor's tenders closing ${r.range.from} - ${r.range.to}. To find it whatever its closing date, clear From and To and run again.`)
+    : '';
+  const warnings = [t.incomplete, w.problem ? `Tenders of earlier dates waiting for a ${name} were not all checked: ${w.problem}` : '', missing].filter(Boolean);
+  $('tender-result-warning').textContent = warnings.join('\n');
+  $('tender-result-warning').hidden = !warnings.length;
+  if (t.aborted) {
+    $('tender-error-message').textContent = `Stopped early: ${t.aborted.message}`;
     $('tender-error').hidden = false;
   }
 }
 
-/** A run over the From / To dates (and the optional Tender Number): `task({ from, to, tenderNo, onProgress, onAccount })`. */
-async function runByDate(what, task, render, button) {
+/**
+ * A run over the From / To dates (and the optional Tender Number): `task({ from, to, tenderNo, onProgress, onAccount })`.
+ * `byNumber`: the run also takes a Tender Number without dates (the tabulations): From and To both empty, from = to = null.
+ */
+async function runByDate(what, task, render, button, { byNumber = false } = {}) {
   if (running) return;
   $('tender-error').hidden = true;
   $('tender-result').hidden = true;
+  $('tender-result-warning').hidden = true;
   $('auto-discovered').hidden = true;
   // "Retry failed" runs NIT Documents again: left from an earlier NIT run, it must not sit under this run's error
   $('btn-auto-retry').hidden = true;
@@ -262,12 +277,17 @@ async function runByDate(what, task, render, button) {
     $('tender-error').hidden = false;
     return;
   }
-  let from;
-  let to;
+  let from = null;
+  let to = null;
   try {
-    from = fromIso($('auto-from').value);
-    to = fromIso($('auto-to').value);
-    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw new Error('Choose a valid From / To date.');
+    const noDates = !$('auto-from').value && !$('auto-to').value;
+    if (!(byNumber && noDates && $('letter-tender-no').value.trim())) {
+      from = fromIso($('auto-from').value);
+      to = fromIso($('auto-to').value);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
+        throw new Error(byNumber ? 'Choose a valid From / To date, or clear both and give a Tender Number.' : 'Choose a valid From / To date.');
+      }
+    }
   } catch (e) {
     $('tender-error-message').textContent = e.message;
     $('tender-error').hidden = false;
@@ -294,7 +314,7 @@ async function runByDate(what, task, render, button) {
 }
 
 const runLetters = (status, button) => runByDate('letters', (o) => runLetterType({ status, ...o }), (r) => renderLetterResult(status, r), button);
-const runTabulationType = (pdfType, button) => runByDate('tabulations', (o) => runTabulations({ pdfType, ...o }), (r) => renderTabulationResult(pdfType, r), button);
+const runTabulationType = (pdfType, button) => runByDate('tabulations', (o) => runTabulations({ pdfType, ...o }), (r) => renderTabulationResult(pdfType, r), button, { byNumber: true });
 
 // ---------------------------------------------------------------- keep the user on the IREPS tab while downloading
 // guardTabs (view-common.js): during a run only the tabs DocLink's own work opened are closed (M23)
@@ -305,6 +325,7 @@ async function run() {
   if (running) return;
   $('tender-error').hidden = true;
   $('tender-result').hidden = true;
+  $('tender-result-warning').hidden = true;
   $('auto-discovered').hidden = true;
   if (isPanelBusy('tender')) {
     $('tender-error-message').textContent = PANEL_BUSY_MSG;

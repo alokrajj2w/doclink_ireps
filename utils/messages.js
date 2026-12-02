@@ -555,7 +555,7 @@ export const ERROR_CATALOG = Object.freeze({
   },
   TENDER_SEARCH_SHORT: {
     title: "Tender search not read in full",
-    message: "DocLink read fewer tenders than IREPS listed ({detail}). Tabulations of the tenders not read may be missing: retry the download."
+    message: "Not every tender IREPS listed was checked: {detail}. A tabulation of yours among those not checked may be missing: the next scheduled run reads them again, or run the download again for that day (tabulations already saved are recognised)."
   },
   TENDER_REQUEST_BLOCKED: {
     title: "Request refused",

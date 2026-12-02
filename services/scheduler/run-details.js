@@ -30,8 +30,9 @@ export const FIXED_LOOKBACK = Object.freeze({ billStatus: EXPORT_LOOKBACK_DAYS, 
 export const NO_RANGE_TYPES = Object.freeze(["icNotifications", "tenderCorrespondence"]);
 /**
  * Types whose scheduled run always searches the last this-many days (today included), whatever the schedule's
- * look-back: the Financial and Commercial Tabulations (the user's decision, 30 Nov 2026; from 25 Nov 2026 it was 5
- * days at most). A tabulation run reads every closing day of its range from IREPS Search Tender, and a tabulation
+ * look-back: the Financial and Commercial Tabulations (the client's request, 30 Nov 2026: IREPS publishes a tabulation
+ * days after its tender closes, so each run looks at the last 5 closing days again; from 25 Nov 2026 it was 5 days at
+ * most). A tabulation run reads every closing day of its range from IREPS Search Tender, and a tabulation
  * published later is followed by the waiting list (tender/tender-jobs.js WAITING). Only when the type's last successful
  * run is older than those days does a run search from that day instead (caughtUpParams, CATCH_UP_DAYS at most).
  */

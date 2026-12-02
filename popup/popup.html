@@ -679,7 +679,7 @@
           <label class="field">
             <span class="field-label">Tender Number (optional)</span>
             <input id="letter-tender-no" type="text" autocomplete="off" spellcheck="false">
-            <span class="field-hint">Letters and tabulations only</span>
+            <span class="field-hint">Letters and tabulations only; tabulations also without dates</span>
           </label>
         </div>
 
@@ -704,8 +704,9 @@
               <button id="btn-tab-financial" class="btn btn-secondary" type="button" data-tabulation="financialTabulation"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-label">Financial Tabulation</span></button>
               <button id="btn-tab-commercial" class="btn btn-secondary" type="button" data-tabulation="commercialTabulation"><span class="btn-spinner" aria-hidden="true"></span><span class="btn-label">Commercial Tabulation</span></button>
             </div>
-            <!-- the dates pick the tenders by their closing date; the waiting list (tender-jobs.js WAITING) adds earlier ones -->
-            <p class="field-hint">For tenders closing in these dates. Tenders of earlier dates still waiting for a tabulation are checked again.</p>
+            <!-- the dates pick the tenders by their closing date; the waiting list (tender-jobs.js WAITING) adds earlier ones;
+                 a Tender Number with From and To empty is found by its number (tender-auto.js runTabulations) -->
+            <p class="field-hint">For tenders closing in these dates. With a Tender Number, clear From and To to find that tender whatever its closing date. Tenders of earlier dates still waiting for a tabulation are checked again.</p>
           </div>
         </div>
         <div class="tender-links">
@@ -729,6 +730,8 @@
         <div id="tender-result" class="result result-success" hidden>
           <div class="result-title">Download result</div>
           <p id="tender-result-tender" class="result-text"></p>
+          <!-- a list read short of IREPS's own total, or a Tender Number not found: what was downloaded stands -->
+          <p id="tender-result-warning" class="result-text result-warning" hidden></p>
           <ul id="tender-result-rows" class="tender-rows log-cards"></ul>
           <p id="tender-result-totals" class="result-text"></p>
           <p id="tender-result-folder" class="result-filename"></p>

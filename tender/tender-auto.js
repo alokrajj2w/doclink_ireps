@@ -9,7 +9,7 @@ import { TenderError, log, norm, withTimeLimit, fetchSettings } from './tender-c
 import { runSteps, publicAccount } from './tender-workflows.js';
 import { beginJob, dayRange, openTender, recordManifest, downloadLettersByDate, downloadTabulationsByDate } from './tender-jobs.js';
 import { scanMessages, readMessageDetail, dmyOf } from './tender-messages.js';
-import { railwayOf } from './tender-search.js';
+import { railwayOf, searchTender } from './tender-search.js';
 import { sharedRun } from './tender-shared-run.js';
 
 const DAY = 86400000;
@@ -205,20 +205,46 @@ export async function runLetterType({ status, from, to, tenderNo = '', onProgres
 /**
  * Financial or Commercial Tabulation of the tenders CLOSING on the selected dates (IREPS Search Tender),
  * optionally for one Tender Number. Only the published tabulation is downloaded - nothing is changed.
+ * The panel asks for it three ways (the user's request, 2 Dec 2026):
+ *   - From / To: every tender of this vendor closing on those dates;
+ *   - From / To and a Tender Number: that tender, when it closes on those dates (the result says when it does not);
+ *   - a Tender Number without dates: that tender wherever it closes. Its closing day is found by its number in every
+ *     date range IREPS allows (searchTender), then that day is read as any other. Railways reuse tender numbers: the
+ *     tender found is the one searchTender takes; give the dates to pick another.
  * Each IREPS request may take up to fetchSettings.longTimeoutMs (3 minutes), as for NIT Documents: IREPS Search Tender
  * took longer than 45 seconds to answer (the user's decision, 30 Nov 2026).
  * @param pdfType  'financialTabulation' | 'commercialTabulation'
+ * -> { range, tabulations, tenderNo, byNumber (true when the dates came from the Tender Number) }
  */
 export function runTabulations(options) {
   return withTimeLimit(fetchSettings.longTimeoutMs, () => tabulationsOfDates(options));
 }
 
+/** "23/10/2026 11:30" (a Search Tender row's Due Date/Time) -> that day at local midnight, or null. */
+const dueDay = (text) => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(norm(text));
+  return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : null;
+};
+
 async function tabulationsOfDates({ pdfType, from, to, tenderNo = '', onProgress = () => {}, onAccount = () => {} }) {
-  if (!(from instanceof Date) || !(to instanceof Date) || from > to) throw new TenderError('INPUT', 'Choose a valid From / To date.');
+  const number = norm(tenderNo);
+  const isDay = (d) => d instanceof Date && !Number.isNaN(d.getTime());
+  const dated = isDay(from) && isDay(to);
+  if (!dated && (from || to || !number)) throw new TenderError('INPUT', 'Choose a valid From / To date, or clear both and give a Tender Number.');
+  if (dated && from > to) throw new TenderError('INPUT', 'Choose a valid From / To date.');
   const job = await beginJob({ onProgress, onAccount });
-  const tabulations = await downloadTabulationsByDate({ job, from, to, pdfTypes: [pdfType], tenderNo, onProgress });
+  let range = { from, to };
+  if (!dated) {
+    // the Tender Number alone: the day it closes, found by its number in every date range IREPS allows
+    const found = await searchTender(job.base, number, { onProgress });
+    const day = dueDay(found.closingDate);
+    if (!day) throw new TenderError('INPUT', `Tender ${number} was found in IREPS, but its closing date could not be read: choose From / To to search its tabulations.`);
+    log('Tabulation', `Tender ${number}: found by its number, closing ${found.closingDate}`);
+    range = { from: day, to: day };
+  }
+  const tabulations = await downloadTabulationsByDate({ job, from: range.from, to: range.to, pdfTypes: [pdfType], tenderNo: number, onProgress });
   await job.ledger.save();
-  return { range: tabulations.range, tabulations };
+  return { range: tabulations.range, tabulations, tenderNo: number, byNumber: !dated };
 }
 
 /**

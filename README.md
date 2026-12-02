@@ -1681,7 +1681,7 @@ capture does:
   is asked for again on its own, with nothing else of the day under way, up to
   twice more. When that gives the right page, asking for pages together is what
   mixed them up, so the rest of the run asks for one page at a time; an answer
-  that stays another page stops the day and says so (`TENDER_SEARCH_SHORT`);
+  that stays another page means IREPS lost the day's search (below);
 * the day is read up to the last page IREPS's count gives: a page that repeats
   the one before it, or shows no link to the next page, no longer ends the day
   early (the next page is then asked for through the page's own links with only
@@ -1692,7 +1692,19 @@ capture does:
   When it drops by up to a page, the page before is read again, because a
   tender can have slipped onto it; when it rises by up to a page, the tender
   that repeats is taken once. A bigger change, or a page with no tender closing
-  that day, is another search in the IREPS session: the day stops there;
+  that day, is another search in the IREPS session (below);
+* **another search in the same IREPS login** (since 2 Dec 2026). IREPS keeps
+  one search per login, so a Search Tender search made in that login while
+  DocLink reads a day (a user's, in the IREPS tab) replaces the day's own: on 1
+  and 2 Dec 2026 IREPS answered page 1 each time page 20 was asked for, and the
+  day's later pages were not read. Such an answer (page 1 again, a page of
+  another closing day, IREPS's count far off, or "No Results Found" for a page)
+  is not taken: DocLink waits for the pages still under way, searches the day
+  again and follows its pages back to the page it stopped at, each through a
+  link the page before shows (page 1 shows pages 1-10 and "next", so page 20 is
+  reached through page 11: three answers, not nineteen), then reads on
+  (`resumeAt`). The tenders read already are taken once. At most twice a day
+  (`SEARCH_RESUMES`); a day lost a third time stops there and says so (below);
 * the different tenders read are compared with IREPS's last count ("Tender
   search results N"). When they are fewer, the day's pages are read again from
   the first (the first time three at a time, the second one page at a time),
@@ -1701,13 +1713,24 @@ capture does:
   on 30/11/2026 and two runs read only 1345 and 1312 of them. The day's log line
   says what it took ("N repeated from an earlier page", "N answer(s) were
   another page than the one asked for", "pages read again N time(s), N more
-  tender(s) found"). Fewer tenders after that ("... were read after its pages
-  were read N times"), another search, a page DocLink does not
-  recognise or an HTTP error say that the day was not read to the end
-  (`TENDER_SEARCH_SHORT`, `TENDER_PAGE_NOT_RECOGNISED`, `TENDER_LIST_FAILED`);
-  what was read is still downloaded; a result page IREPS does not answer at all
-  after a page was read ends the day the same way, and the scan stops there;
-  the days after it are named as not searched (`TENDER_LIST_FAILED`);
+  tender(s) found", "searched again N time(s) after another search in this
+  IREPS session replaced it");
+* a day not read in full says how much of it was checked and why
+  (`TENDER_SEARCH_SHORT`), for example "Not every tender IREPS listed was
+  checked: closing 01/12/2026, 475 of 840 checked, pages 1-19 of 34; IREPS sent
+  page 1 each time page 20 was asked for, so another search in the same IREPS
+  login replaced DocLink's, as when Search Tender is used in that login while
+  DocLink reads it (the day was searched again 2 times). A tabulation of yours
+  among those not checked may be missing: the next scheduled run reads them
+  again, or run the download again for that day (tabulations already saved are
+  recognised)." The other reasons: "IREPS showed no link to page N", "its pages
+  showed fewer different tenders than IREPS's count, also when read again",
+  a tender that may have moved onto a page that could not be read again. A page
+  DocLink does not recognise or an HTTP error say so too
+  (`TENDER_PAGE_NOT_RECOGNISED`, `TENDER_LIST_FAILED`). What was read is still
+  downloaded; a result page IREPS does not answer at all after a page was read
+  ends the day the same way, and the scan stops there; the days after it are
+  named as not searched (`TENDER_LIST_FAILED`);
 * only the tenders this vendor bid on count (the row shows My Offer, or a
   tabulation link), and each row's own "Due Date/Time" decides;
 * each day's search and result pages run under the IREPS form lock
@@ -1753,22 +1776,44 @@ So:
 
 * **Panel.** "Download Tender Documents" › **Financial Tabulation** /
   **Commercial Tabulation** (the group "Tabulations · all published", with the
-  hint that the dates pick the tenders by closing date and that tenders of
-  earlier dates still waiting are checked again): every tender of this vendor that closed between
-  From and To (the optional Tender Number narrows it) and shows the link is
-  downloaded to `Downloads/DocLink/<unit>/Tender_<no>/Tabulation/`; one that
+  hint that the dates pick the tenders by closing date, that a Tender Number can
+  be looked up without dates, and that tenders of earlier dates still waiting are
+  checked again). Three ways (the user's request, 2 Dec 2026):
+  * **From / To**: every tender of this vendor that closed on those dates;
+  * **From / To and a Tender Number**: that tender, when it closes on those
+    dates. When it does not, the result says so: "Tender X is not among this
+    vendor's tenders closing <from> - <to>. To find it whatever its closing
+    date, clear From and To and run again.";
+  * **a Tender Number with From and To cleared**: that tender wherever it
+    closes. Its closing day is found by its number in every date range IREPS
+    allows (`searchTender`, as the letter runs find a tender), then that day is
+    read as any other; the result reads "Financial Tabulation of tender X (found
+    by its number, closing <date>)". Railways reuse tender numbers: the tender
+    found is the one `searchTender` takes; give the dates to pick another. A
+    number IREPS does not know is said ("Tender X was not found in IREPS ...").
+    One date without the other is refused. The letter buttons still need both
+    dates.
+
+  A tender that shows the link is downloaded to
+  `Downloads/DocLink/<unit>/Tender_<no>/Tabulation/`; one that
   shows My Offer but not the link yet reads "not available yet" and is waited
   for (above); a tabulation found but not downloaded reads "failed" (red), one
   downloaded before "already downloaded", and "none for these dates" only when
   IREPS lists none. The waiting tenders of earlier dates follow under "Earlier
   tenders waiting for a ..." with what was downloaded for them, and the totals
   add "Waiting from earlier dates" (`downloadTabulationsByDate`,
-  `tender/tender-jobs.js`; `runTabulations`, `tender/tender-auto.js`).
+  `tender/tender-jobs.js`; `runTabulations`, `tender/tender-auto.js`). A day not
+  read in full, the waiting tenders not all checked and a Tender Number not found
+  are an amber warning under the result (`tender-result-warning`, the style of
+  MA's list read short), not the red error: what was downloaded stands. The red
+  error is left for a run that stopped.
 * **Scheduled.** The `tenderTabulations` schedule (section 23) runs the same
   `downloadTabulationsByDate`, for both tabulations, waiting list included
   (`runScheduledTabulations`, `tender/tender-auto.js`). It always searches the
-  last 5 closing days, whatever the schedule's look-back, and further back only
-  from an older last successful run (section 23).
+  last 5 closing days, whatever the schedule's look-back, as the client asked:
+  IREPS publishes a tabulation days after its tender closes, so each run looks at
+  the last 5 closing days again. Further back only from an older last successful
+  run (section 23).
 * **Time limit.** Each IREPS request of a tabulation run, manual or scheduled,
   may take up to 3 minutes before it fails as "not responding": the account
   checks, the Search Tender form, each search and each result page (section 5).
@@ -2211,7 +2256,8 @@ the next one searches the look-back again (`caughtUpParams` in `services/schedul
   the whole gap; the document stays listed as not saved, as before. A run within its look-back moves the day on even
   with documents not saved: the next run's look-back searches them again anyway. A stored day never moves back.
 * The catch-up goes back 7 days at most (`CATCH_UP_DAYS`), Tabulations too: they always search their last 5
-  closing days (`ALWAYS_LOOKBACK`, since 30 Nov 2026), and further back only when their last successful run is
+  closing days (`ALWAYS_LOOKBACK`, since 30 Nov 2026, as the client asked: IREPS publishes a tabulation days after its
+  tender closes), and further back only when their last successful run is
   older than that. Days further
   back are named in the run's range and noted in the run log ("ICs by IC date: 18/11/2026 - 22/11/2026 not
   searched. ..."), to download by hand.
@@ -2296,7 +2342,7 @@ ships it off.
 | `NIT` | `tenderNit` | "NIT Documents" (automatic mode): My Messages in the range → each tender's NIT, attachments and its corrigenda. My Offer is left out (the ECM has no document type for it; the run says so once): download it from the panel. Each IREPS request may take up to 3 minutes (section 5) | every 3 hours: 10:30, 13:30, 16:30 (since 30 Nov 2026) |
 | `CounterOffer` | `tenderCounterOffer` | Counter Offer letters by Letter Date | hourly, 10:30 … 18:30 |
 | `LOA` | `tenderLoa` | Advance Acceptance (LOA) letters by Letter Date. Sends IREPS's own "LOA viewed" request first, as a manual LOA download does, with nobody clicking | hourly, 10:30 … 18:30 |
-| `Tabulation` | `tenderTabulations` | Financial and Commercial Tabulation of tenders closing in the range, from IREPS Search Tender one closing day at a time, as the panel's buttons (section 19; always the last 5 closing days, whatever the schedule says: `ALWAYS_LOOKBACK` in `run-details.js`; further back only from an older last successful run, 7 days at most; a tabulation published later is caught by the waiting list). First the tenders of earlier dates still waiting for a tabulation, each by its Tender Number (section 19, the waiting list). Each IREPS request may take up to 3 minutes (section 5) | hourly, 10:30 … 18:30 |
+| `Tabulation` | `tenderTabulations` | Financial and Commercial Tabulation of tenders closing in the range, from IREPS Search Tender one closing day at a time, as the panel's buttons (section 19; always the last 5 closing days, whatever the schedule says, as the client asked because IREPS publishes a tabulation days after its tender closes: `ALWAYS_LOOKBACK` in `run-details.js`; further back only from an older last successful run, 7 days at most; a tabulation published later is caught by the waiting list). First the tenders of earlier dates still waiting for a tabulation, each by its Tender Number (section 19, the waiting list). Each IREPS request may take up to 3 minutes (section 5) | hourly, 10:30 … 18:30 |
 | `Correspondence` | `tenderCorrespondence` | Every letter IREPS lists as pending (no date range) | hourly, 10:30 … 18:30 |
 | `Negotiation` | `tenderNegotiation` | Negotiation letters by Letter Date. Its own schedule because IREPS opens these pages very slowly | 12:30, 15:30, 18:30 (retry every 30 min) |
 

@@ -1,6 +1,6 @@
 {
   "name": "doclink",
-  "version": "1.7.7",
+  "version": "1.7.9",
   "private": true,
   "type": "module",
   "scripts": {

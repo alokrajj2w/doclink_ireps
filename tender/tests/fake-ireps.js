@@ -375,7 +375,15 @@ export class FakeIreps {
         const ms = typeof this.s.searchPageMs === 'function' ? this.s.searchPageMs(Number(q.get('pageNo'))) : this.s.searchPageMs;
         if (ms) await new Promise((r) => setTimeout(r, ms));
         this.pagesInFlight--;
-        const pageNo = this.s.searchMixUp ? this.sessionPageNo : Number(q.get('pageNo'));
+        // s.searchLosesPlace { fromPage, times }: another search in this session (a Search Tender search in the same
+        // IREPS login) makes IREPS answer page 1 to every page link from `fromPage` on, until the next search: as on
+        // 1 and 2 Dec 2026, "IREPS answered page 1 each time page 20 was asked for"; `times` such losses in all
+        const lose = this.s.searchLosesPlace;
+        if (lose && !this.placeLost && lose.times > 0 && Number(q.get('pageNo')) >= lose.fromPage) {
+          lose.times--;
+          this.placeLost = true;
+        }
+        const pageNo = this.placeLost ? 1 : this.s.searchMixUp ? this.sessionPageNo : Number(q.get('pageNo'));
         return ok(this.lastSearch && this.lastSearch.hits.length ? this.searchPage(pageNo) : searchFormPage());
       }
       if (method === 'GET' || body.get('searchParam') === 'showPage') return ok(searchFormPage());
@@ -387,6 +395,7 @@ export class FakeIreps {
       if ((to - from) / DAY > 186) return ok(html('<form>Date range should be within 6 months</form>'));
       const hits = this.s.tenders.filter((t) => t.no.startsWith(term) && t.closing >= from && t.closing <= to && (dept === '-1' || dept === (t.deptCode || '19')));
       this.lastSearch = { hits, term, dateFrom: body.get('dateFrom'), dateTo: body.get('dateTo') };
+      this.placeLost = false; // a new search: its page links work again (s.searchLosesPlace)
       return ok(hits.length ? this.searchPage(1) : noResultsPage());
     }
 
