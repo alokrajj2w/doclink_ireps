@@ -334,17 +334,22 @@ export class FakeIreps {
     }
     const per = this.s.searchPageSize || 25;
     const pages = Math.ceil(s.hits.length / per);
-    // the link of the page shown is red, the others blue, as captured (20 Nov 2026)
-    const link = (n, text = n) => {
+    // as captured (20 Nov and 4 Dec 2026): the number of the page shown is red, the others blue; from the second ten
+    // on, "previous" leads to the first page of the ten before and "next" to the first of the next ten, their text blue
+    // in a font tag. On a page that ends its ten IREPS gives "previous" and "next" the red style too (page 20, 4 Dec)
+    const tenEnds = pageNo % 10 === 0;
+    const link = (n, text = n, red = n === pageNo) => {
       const href = `/epsn/search/advancedSearch.do?advancedSearch=${s.term}&railwayzone=${pageNo === 1 ? '-1' : ''}&dateFrom=${s.dateFrom}&linkVal=department&dateTo=${s.dateTo}&selectDate=TENDER_OPENING_DATE&count=${s.hits.length}&pageNo=${n}`;
       this.shownLinks.add(href);
-      return `<a href="${href}" style="text-decoration:underline; color:${n === pageNo && text === n ? '#FF3333' : '#0033FF'};">${text}</a>`;
+      return `<a href="${href}" style="text-decoration:underline; color:${red ? '#FF3333' : '#0033FF'};">${text}</a>`;
     };
+    const word = (w) => `<font color="#0033FF">${w}</font>`;
     const first = Math.floor((pageNo - 1) / 10) * 10 + 1;
     // s.searchHideNext: the pages that show no link to the page after them
     const shows = (n) => !((this.s.searchHideNext || []).includes(pageNo) && n === pageNo + 1);
     const shown = Array.from({ length: Math.max(0, Math.min(10, pages - first + 1)) }, (_, i) => first + i).filter(shows).map((n) => link(n));
-    if (first + 10 <= pages && shows(first + 10)) shown.push(link(first + 10, 'next'));
+    if (first > 1) shown.unshift(link(first - 10, word('previous'), tenEnds));
+    if (first + 10 <= pages && shows(first + 10)) shown.push(link(first + 10, word('next'), tenEnds));
     const links = pages > 1 ? `<table><tr><td>${shown.join('&nbsp;')}</td></tr></table>` : '';
     // s.searchCountExtra: IREPS's count says this many more tenders than its pages hold
     return resultsPage(s.hits.slice((pageNo - 1) * per, pageNo * per).map(resultRow), { total: s.hits.length + (this.s.searchCountExtra || 0), links });
@@ -375,9 +380,9 @@ export class FakeIreps {
         const ms = typeof this.s.searchPageMs === 'function' ? this.s.searchPageMs(Number(q.get('pageNo'))) : this.s.searchPageMs;
         if (ms) await new Promise((r) => setTimeout(r, ms));
         this.pagesInFlight--;
-        // s.searchLosesPlace { fromPage, times }: another search in this session (a Search Tender search in the same
-        // IREPS login) makes IREPS answer page 1 to every page link from `fromPage` on, until the next search: as on
-        // 1 and 2 Dec 2026, "IREPS answered page 1 each time page 20 was asked for"; `times` such losses in all
+        // s.searchLosesPlace { fromPage, times }: IREPS answers page 1 to every page link from `fromPage` on, until the
+        // next search, as another search in this session (a Search Tender search in the same IREPS login) would; not
+        // seen live: the 1-4 Dec 2026 stops at page 20 were DocLink taking page 20 for page 1; `times` such losses in all
         const lose = this.s.searchLosesPlace;
         if (lose && !this.placeLost && lose.times > 0 && Number(q.get('pageNo')) >= lose.fromPage) {
           lose.times--;

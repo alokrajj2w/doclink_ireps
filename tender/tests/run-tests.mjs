@@ -1966,7 +1966,7 @@ test('Tabulation by closing date: when another search replaces the day\'s at a p
     'pages 3 and 4 were asked for with page 2 and waited for; after the new search, page 2 through page 1\'s link, then the rest');
   assert.deepEqual(got.rows.map((r) => r.tenderNo), ['42263731', '69261051'], 'the page of the other list is not taken; the day is read to its end');
   assert.equal(got.incomplete, '');
-  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: 5 of 5 tender\(s\) over \d+ page\(s\) in \d+ s, 2 of this vendor; searched again 1 time\(s\) after another search in this IREPS session replaced it/);
+  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: 5 of 5 tender\(s\) over \d+ page\(s\) in \d+ s, 2 of this vendor; searched again 1 time\(s\) to read on from the page it stopped at/);
 });
 test('Tabulation by closing date: a tender that leaves the day\'s list between two pages (IREPS\'s count drops by one, 23 Nov 2026) does not hide the tender that slides onto the page already read', async () => {
   // page 1: 51111111, 52222222 | page 2: 42263731, 53333333 | page 3: 69261051; 51111111 leaves the list just before
@@ -2020,7 +2020,7 @@ test('Tabulation by closing date: a page IREPS keeps answering as another page, 
   intercept((m, u) => m === 'GET' && /advancedSearch\.do\?.*pageNo=2/.test(u), () => { asked++; return { status: 200, type: 'text/html', bytes: resultsPage([resultRow(other('53333333'))], { total: 3, links }) }; });
   const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
   assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded], [1, 1]);
-  assert.match(r.tabulations.incomplete, /^Not every tender IREPS listed was checked: closing 20\/10\/2026, 1 of 3 checked, page 1 of 3; IREPS sent page 3 each time page 2 was asked for, so another search in the same IREPS login replaced DocLink's, as when Search Tender is used in that login while DocLink reads it \(the day was searched again 2 times\)\. A tabulation of yours among those not checked may be missing/);
+  assert.match(r.tabulations.incomplete, /^Not every tender IREPS listed was checked: closing 20\/10\/2026, 1 of 3 checked, page 1 of 3; IREPS sent page 3 each time page 2 was asked for, also after the day was searched again 2 times\. A tabulation of yours among those not checked may be missing/);
   assert.equal(searchPosts().length, 3, 'the day searched again twice (SEARCH_RESUMES), then no more');
   assert.equal(asked, 9, 'each time asked for once, then twice more on its own');
 });
@@ -2031,6 +2031,15 @@ test('Tabulation by closing date: a page that shows no link to the next one, whi
   assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: page 10 shows no link to page 11, but IREPS's count gives 13 pages; page 11 is asked for through the page's other links/);
   assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], 'each page once');
 });
+test('Tabulation by closing date: a day of more than 20 pages is read to its end; page 20, where IREPS styles "previous" (a link to page 1) and "next" red too (4 Dec 2026), is taken as page 20, not page 1', async () => {
+  // 23 pages of one tender each; this vendor's tenders on pages 1, 20, 21 and 23
+  mk({ searchPageSize: 1, tenders: [bid('42263731'), ...Array.from({ length: 18 }, (_, i) => other(String(50000000 + i))), bid('77261111'), bid('69261051'), other('59999999'), bid('24261658')] });
+  const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
+  assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded, r.tabulations.incomplete], [4, 4, ''], 'the tenders on pages 20, 21 and 23 too, and nothing said missing');
+  assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), Array.from({ length: 22 }, (_, i) => String(i + 2)), 'each page once, none asked for again');
+  assert.equal(searchPosts().length, 1, 'the day searched once');
+  assert.match(core.getLogTail(), /Search Tender 20\/10\/2026: 23 of 23 tender\(s\) over 23 page\(s\) in \d+ s, 4 of this vendor$/m, 'no page asked for again, no other page answered');
+});
 test('Tabulation by closing date: a day still short of IREPS\'s count after its pages are read again says so, with how often they were read', async () => {
   // IREPS counts 6 tenders closing that day; its pages hold 5
   mk({ searchPageSize: 2, searchCountExtra: 1, tenders: [bid('42263731'), other('51111111'), other('52222222'), bid('69261051'), other('53333333')] });
@@ -2039,7 +2048,7 @@ test('Tabulation by closing date: a day still short of IREPS\'s count after its 
   assert.match(r.tabulations.incomplete, /closing 20\/10\/2026, 5 of 6 checked, all 3 page\(s\) read; its pages showed fewer different tenders than IREPS's count, also when read again \(2 readings\)\./);
   assert.deepEqual(searchPageGets().map((l) => l.query.pageNo), ['2', '3', '1', '2', '3'], 'read once more: a reading that finds no new tender is the last');
 });
-test('Tabulation by closing date: another search in the same IREPS login while a day is read (IREPS answers page 1 for page 12, 1-2 Dec 2026) - the day is searched again and read on from page 12 through page 11, not from page 2', async () => {
+test('Tabulation by closing date: a day whose answers stop being its own pages (IREPS answers page 1 for page 12, as another search in the same IREPS login would) is searched again and read on from page 12 through page 11, not from page 2', async () => {
   // 13 pages of one tender each; from page 12 on IREPS answers page 1, until the day's next search
   mk({ searchPageSize: 1, searchLosesPlace: { fromPage: 12, times: 1 }, tenders: [bid('42263731'), ...Array.from({ length: 10 }, (_, i) => other(String(50000000 + i))), bid('77261111'), bid('69261051')] });
   const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
@@ -2052,8 +2061,9 @@ test('Tabulation by closing date: another search in the same IREPS login while a
   const gets = searchPageGets().map((l) => l.query.pageNo);
   assert.ok(['2', '3', '4', '5', '6', '7', '8', '9', '10'].every((p) => gets.filter((g) => g === p).length === 1), `pages 2-10 read once: ${gets.join(',')}`);
   const tail = core.getLogTail();
-  assert.match(tail, /Search Tender 20\/10\/2026: another search in this IREPS session replaced the day's at page 12; the day is searched again and read on from page 12 \(1 of 2\)/);
-  assert.match(tail, /Search Tender 20\/10\/2026: 13 of 13 tender\(s\) over \d+ page\(s\) in \d+ s, 3 of this vendor; .*searched again 1 time\(s\) after another search in this IREPS session replaced it/);
+  assert.match(tail, /Search Tender 20\/10\/2026: IREPS sent page 1 each time page 12 was asked for; the day is searched again and read on from page 12 \(1 of 2\)/);
+  assert.match(tail, /Search Tender 20\/10\/2026: 13 of 13 tender\(s\) over \d+ page\(s\) in \d+ s, 3 of this vendor; .*searched again 1 time\(s\) to read on from the page it stopped at/);
+  assert.doesNotMatch(tail, /another search/, 'no cause is guessed');
 });
 test('Tabulation by closing date: a day IREPS keeps losing is searched again at most twice, then stops and says how much of it was checked and why; what was read is downloaded', async () => {
   // 5 pages; from page 3 on IREPS answers page 1, after every search
@@ -2061,7 +2071,7 @@ test('Tabulation by closing date: a day IREPS keeps losing is searched again at 
   const r = await auto.runTabulations({ pdfType: 'financialTabulation', from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });
   assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded], [2, 2], 'the tenders of pages 1 and 2');
   assert.equal(searchPosts().filter((l) => !l.body.advancedSearch).length, 3, 'the first search and two more (SEARCH_RESUMES)');
-  assert.equal(r.tabulations.incomplete, "Not every tender IREPS listed was checked: closing 20/10/2026, 2 of 5 checked, pages 1-2 of 5; IREPS sent page 1 each time page 3 was asked for, so another search in the same IREPS login replaced DocLink's, as when Search Tender is used in that login while DocLink reads it (the day was searched again 2 times). A tabulation of yours among those not checked may be missing: the next scheduled run reads them again, or run the download again for that day (tabulations already saved are recognised).");
+  assert.equal(r.tabulations.incomplete, "Not every tender IREPS listed was checked: closing 20/10/2026, 2 of 5 checked, pages 1-2 of 5; IREPS sent page 1 each time page 3 was asked for, also after the day was searched again 2 times. A tabulation of yours among those not checked may be missing: the next scheduled run reads them again, or run the download again for that day (tabulations already saved are recognised).");
 });
 test('Tabulation by Tender Number: without dates the tender is found by its number in every date range IREPS allows, and its closing day is read for it; with dates only those dates are searched', async () => {
   mk({ tenders: [bid('42263731'), bid('69261051', { closing: new Date(2026, 9, 25) })] });
@@ -2246,6 +2256,20 @@ test('Tabulation: the 20 Nov capture of Search Tender (page 2) reads 25 rows, on
   assert.equal(search.nextResultPage(doc, 2), '/epsn/search/advancedSearch.do?advancedSearch=&railwayzone=&dateFrom=19/11/2026&linkVal=department&dateTo=19/11/2026&selectDate=TENDER_OPENING_DATE&count=1214&pageNo=3');
   assert.equal(search.nextResultPage(doc, 10), '/epsn/search/advancedSearch.do?advancedSearch=&railwayzone=&dateFrom=19/11/2026&linkVal=department&dateTo=19/11/2026&selectDate=TENDER_OPENING_DATE&count=1214&pageNo=11', '"next"');
   assert.equal(search.nextResultPage(doc, 11), '', 'no link beyond what the page shows');
+});
+test('Tabulation: the 4 Dec capture of Search Tender page 20 is read as page 20, not page 1: IREPS gives "previous" (a link to page 1) and "next" the red style there too, their text blue', () => {
+  const doc = core.parseHtml(readFileSync(new URL('./fixtures/search-tender-04dec-page20.html', import.meta.url), 'utf8'));
+  assert.equal(search.classifySearchResponse(doc), 'results');
+  const red = [...doc.querySelectorAll('a[href]')].filter((a) => /#ff3333/i.test(a.getAttribute('style') || '')).map((a) => a.textContent.trim());
+  assert.deepEqual(red, ['previous', '20', 'next'], 'as captured: three links carry the red style');
+  assert.equal(search.shownResultPage(doc), 20, 'the red page number, not the first red link');
+  assert.equal(search.searchResultsTotal(doc), 914);
+  const rows = wf.parseSearchTenderRows(doc);
+  assert.equal(rows.length, 25);
+  assert.ok(rows.every((x) => /^04\/12\/2026 /.test(x.closingDate)), 'every row closes on the day searched');
+  assert.deepEqual([rows[0].tenderNo, rows[24].tenderNo], ['LF265234', '82265236B']);
+  assert.match(search.nextResultPage(doc, 20), /&count=914&pageNo=21$/, '"next"');
+  assert.deepEqual([...search.resultPageLinks(doc).keys()], [1, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], '"previous" leads to page 1');
 });
 test('Tabulation: Save to ECM files the Financial Tabulation as the tender\'s grouped vft document "<tender no> - Financial Tabulation" and the Commercial one as vct, with the tender number and the search row\'s closing date (Due Date/Time)', async () => {
   mk({ tenders: [bid('42263731', { closing: new Date(2026, 9, 23) })] });
@@ -2529,12 +2553,12 @@ test('H4: Search Tender - a page of another search (IREPS\'s count far off, or n
   page2(resultsPage([resultRow(other('59999999'))], { total: 40 }));
   let r = await run20();
   assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded], [1, 1], 'what page 1 showed is still downloaded');
-  assert.match(r.tabulations.incomplete, /closing 20\/10\/2026, 2 of 3 checked, page 1 of 2; IREPS's count changed from 3 to 40 at page 2, so another search in the same IREPS login replaced DocLink's, as when Search Tender is used in that login while DocLink reads it \(the day was searched again 2 times\)/);
+  assert.match(r.tabulations.incomplete, /closing 20\/10\/2026, 2 of 3 checked, page 1 of 2; IREPS's count changed from 3 to 40 at page 2, also after the day was searched again 2 times\./);
   mk({ searchPageSize: 2, tenders: [bid('42263731'), other('51111111'), bid('69261051')] });
   page2(resultsPage([resultRow(bid('69261051', { closing: new Date(2026, 9, 25) }))], { total: 3 }));
   r = await run20();
   assert.deepEqual([r.tabulations.listed, r.tabulations.summary.downloaded], [1, 1], 'a tender of another day is not taken for this one');
-  assert.match(r.tabulations.incomplete, /closing 20\/10\/2026, 2 of 3 checked, page 1 of 2; page 2 held tenders of another closing date, so another search in the same IREPS login replaced DocLink's/);
+  assert.match(r.tabulations.incomplete, /closing 20\/10\/2026, 2 of 3 checked, page 1 of 2; page 2 held tenders of another closing date, also after the day was searched again 2 times\./);
 });
 /** IREPS cannot be reached for the requests `when` picks: fetch rejects, as Chrome's does on a network failure. */
 const unreachable = (when) => { const orig = server.handle.bind(server); server.handle = async (m, u, b) => { if (when(m, u, new URLSearchParams(b || ''))) throw new TypeError('Failed to fetch'); return orig(m, u, b); }; };
@@ -3535,6 +3559,7 @@ test('Panel: a day not read in full is an amber warning under what was downloade
   assert.ok($('tender-result-warning').classList.contains('result-warning'), 'the amber style of a list read short (as MA)');
   assert.match($('tender-result-warning').textContent, /^Not every tender IREPS listed was checked: closing 20\/10\/2026, 2 of 4 checked, pages 1-2 of 4; IREPS sent page 1 each time page 3 was asked for/);
   assert.deepEqual(panelRows($, 'tender-result-rows')[0].slice(1), ['2 downloaded', 'tender-ok'], 'the downloads are not shown as failed');
+  assert.equal($('tender-result-rows').children[0].querySelector('small'), null, 'the warning is shown once, not again under the result row');
   // the next run starts without the last one's warning
   mk({ tenders: [bid('42263731')] });
   await clickTabulation($, 'btn-tab-financial', { from: new Date(2026, 9, 20), to: new Date(2026, 9, 20) });

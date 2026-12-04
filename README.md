@@ -1694,9 +1694,14 @@ capture does:
   read in order, and a page asked for after the one where the day stops is
   waited for, not read, before the form lock is released. The day's log line
   says how long it took ("... over <n> page(s) in <s> s ...");
-* every answer is checked to be the page asked for: IREPS draws the link of
+* every answer is checked to be the page asked for: IREPS draws the number of
   the page shown red (`color:#FF3333`, the others `#0033FF`;
-  `shownResultPage`). An answer marked as another page is not taken: the page
+  `shownResultPage`). Only a red link whose text is its page number counts: on
+  page 20 IREPS gives "previous" (a link to page 1) and "next" the red style
+  too, their text kept blue (4 Dec 2026 capture). Taking the first red link
+  read page 20 as page 1, so from 1 to 4 Dec 2026 every closing day stopped at
+  page 19 (475 tenders), wrongly blamed on another search in the same IREPS
+  login. An answer marked as another page is not taken: the page
   is asked for again on its own, with nothing else of the day under way, up to
   twice more. When that gives the right page, asking for pages together is what
   mixed them up, so the rest of the run asks for one page at a time; an answer
@@ -1711,14 +1716,13 @@ capture does:
   When it drops by up to a page, the page before is read again, because a
   tender can have slipped onto it; when it rises by up to a page, the tender
   that repeats is taken once. A bigger change, or a page with no tender closing
-  that day, is another search in the IREPS session (below);
-* **another search in the same IREPS login** (since 2 Dec 2026). IREPS keeps
-  one search per login, so a Search Tender search made in that login while
-  DocLink reads a day (a user's, in the IREPS tab) replaces the day's own: on 1
-  and 2 Dec 2026 IREPS answered page 1 each time page 20 was asked for, and the
-  day's later pages were not read. Such an answer (page 1 again, a page of
-  another closing day, IREPS's count far off, or "No Results Found" for a page)
-  is not taken: DocLink waits for the pages still under way, searches the day
+  that day, is not the day's list (below);
+* **an answer that is not the day's page** (since 2 Dec 2026). IREPS keeps one
+  search per login, so a Search Tender search made in that login while DocLink
+  reads a day (a user's, in the IREPS tab) would replace the day's own (not
+  seen live yet). Such an answer (another page, also when asked for again on
+  its own; a page of another closing day; IREPS's count far off; or "No Results
+  Found" for a page) is not taken: DocLink waits for the pages still under way, searches the day
   again and follows its pages back to the page it stopped at, each through a
   link the page before shows (page 1 shows pages 1-10 and "next", so page 20 is
   reached through page 11: three answers, not nineteen), then reads on
@@ -1732,17 +1736,16 @@ capture does:
   on 30/11/2026 and two runs read only 1345 and 1312 of them. The day's log line
   says what it took ("N repeated from an earlier page", "N answer(s) were
   another page than the one asked for", "pages read again N time(s), N more
-  tender(s) found", "searched again N time(s) after another search in this
-  IREPS session replaced it");
-* a day not read in full says how much of it was checked and why
-  (`TENDER_SEARCH_SHORT`), for example "Not every tender IREPS listed was
-  checked: closing 01/12/2026, 475 of 840 checked, pages 1-19 of 34; IREPS sent
-  page 1 each time page 20 was asked for, so another search in the same IREPS
-  login replaced DocLink's, as when Search Tender is used in that login while
-  DocLink reads it (the day was searched again 2 times). A tabulation of yours
-  among those not checked may be missing: the next scheduled run reads them
-  again, or run the download again for that day (tabulations already saved are
-  recognised)." The other reasons: "IREPS showed no link to page N", "its pages
+  tender(s) found", "searched again N time(s) to read on from the page it
+  stopped at");
+* a day not read in full says how much of it was checked and what IREPS
+  answered, without guessing a cause (`TENDER_SEARCH_SHORT`), for example "Not
+  every tender IREPS listed was checked: closing 20/10/2026, 2 of 5 checked,
+  pages 1-2 of 5; IREPS sent page 1 each time page 3 was asked for, also after
+  the day was searched again 2 times. A tabulation of yours among those not
+  checked may be missing: the next scheduled run reads them again, or run the
+  download again for that day (tabulations already saved are recognised)." The
+  panel shows it once, in amber under the result. The other reasons: "IREPS showed no link to page N", "its pages
   showed fewer different tenders than IREPS's count, also when read again",
   a tender that may have moved onto a page that could not be read again. A page
   DocLink does not recognise or an HTTP error say so too

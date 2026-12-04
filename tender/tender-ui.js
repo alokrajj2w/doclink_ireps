@@ -215,8 +215,8 @@ function renderTabulationResult(pdfType, r) {
   // a tabulation found but not downloaded is "failed" (red), never "nothing new"; one downloaded before says so (1.15)
   const f = found(inRange.filter((x) => !x.notAvailable));
   const text = foundText(n, f) || (t.summary.withTabulation ? 'nothing new' : 'none for these dates');
-  // a day not read in full is a warning under the result (below), not a failure of what was downloaded
-  body.append(li(`${name} · closing in these dates`, text, f.failed ? 'tender-bad' : n ? 'tender-ok' : 'tender-muted', '', t.incomplete || ''));
+  // a day not read in full is a warning under the result (below, once), not a failure of what was downloaded
+  body.append(li(`${name} · closing in these dates`, text, f.failed ? 'tender-bad' : n ? 'tender-ok' : 'tender-muted'));
   const tenderRow = (x) => {
     if (x.notAvailable) {
       body.append(li(`  ${x.tenderNo}`, 'not available yet', 'tender-muted', '', `${x.title || ''}${x.closingDate ? ` · closed ${x.closingDate}` : ''} · IREPS shows no ${name} yet`));

@@ -257,16 +257,18 @@ export function resultPageLink(doc, n) {
 }
 
 /**
- * The result page this page is, as IREPS says it: it draws the link of the page shown red (color:#FF3333) and the
- * other page links blue (#0033FF), 20 Nov 2026 capture. -> that page number, or null when no page link is marked (an
- * answer of one page shows no page links).
+ * The result page this page is, as IREPS says it: it draws the number of the page shown red (color:#FF3333) and the
+ * other page links blue (#0033FF), 20 Nov 2026 capture. Only a red link whose text is its own page number counts: on
+ * page 20 IREPS gives "previous" (a link to page 1) and "next" the red style too, their text kept blue by a font tag
+ * (4 Dec 2026 capture), and the first red link read that page as page 1 in every run from 1 to 4 Dec 2026.
+ * -> that page number, or null when no page number is marked (an answer of one page shows no page links).
  */
 export function shownResultPage(doc) {
   for (const a of doc.querySelectorAll('a[href]')) {
     const href = a.getAttribute('href') || '';
     if (!/advancedSearch\.do/i.test(href) || !/#ff3333/i.test(a.getAttribute('style') || '')) continue;
     const n = Number(qparam(href, 'pageNo'));
-    if (n > 0) return n;
+    if (n > 0 && norm(a.textContent) === String(n)) return n;
   }
   return null;
 }

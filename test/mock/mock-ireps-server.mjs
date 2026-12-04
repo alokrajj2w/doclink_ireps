@@ -1508,8 +1508,17 @@ function renderTenderSearchResults(search, pageNo) {
 <td bgcolor="white" style="color:black;"> LAPSED&nbsp;</td>
 <td bgcolor="white" style="color:black;"> &nbsp;<a title="View Tender Document / Corrigendum" href="#" onclick="window.open('/ireps/supply/pdfdocs/112026/${t.oid}/viewNitPdf_${t.nitId}.pdf', '', 'toolbar=0')"><img src="/ireps/images/common/viewTndrDoc.gif"></a>&nbsp;<a title="View Published Corrigendum" class=linkStyle href=/epsn/works/rfq/viewCorrigendum.do?nitId=${t.nitId}><img src="/ireps/images/common/View_Corrigendum.gif"></a>&nbsp;${t.other ? "" : `<a title="My Offer" href=# onclick="${open(`/epsn/tbo/commTboPdfAction.do?pdfType=offer&tenderOID=${t.oid}&accountID=833`)}"><img src="/ireps/images/common/view_f_offer.png"></a>&nbsp;${t.tab ? `<a title="Financial Tabulation" href=# onclick="${open(`/epsn/tbo/commTboPdfAction.do?pdfType=financialTabulation&tenderOID=${t.oid}`)}"><img src="/ireps/images/common/barchart.jpg"></a>&nbsp;<a title="View Commercial Tabulation" href=# onclick="${open(`/epsn/tbo/commTboPdfAction.do?pdfType=commercialTabulation&tenderOID=${t.oid}`)}"><img src="/ireps/images/common/techEval.jpg"></a>&nbsp;<a title="Bill Tracking" class=linkStyle href=/epsn/works/bills/billSubmission.do?activity=display&oid=${t.oid}><img src="/ireps/images/common/Submit Pending Bill Details.png"></a>&nbsp;` : ""}`}</td>
 </tr>`;
-  const link = (n) => `<a href="/epsn/search/advancedSearch.do?advancedSearch=${search.term}&railwayzone=${pageNo === 1 ? "-1" : ""}&dateFrom=${search.dateFrom}&linkVal=department&dateTo=${search.dateTo}&selectDate=TENDER_OPENING_DATE&count=${search.hits.length}&pageNo=${n}" style="text-decoration:underline; color:${n === pageNo ? "#FF3333" : "#0033FF"};">${n}</a>`;
-  const links = pagesCount > 1 ? `<table><tr><td align="center">${Array.from({ length: pagesCount }, (_, i) => link(i + 1)).join("&nbsp;")}</td></tr></table>` : "";
+  // as IREPS draws them (20 Nov and 4 Dec 2026 captures): ten page numbers, the one shown red; from the second ten on
+  // "previous" to the first page of the ten before, and "next" to the first of the next ten, their text blue in a font
+  // tag; on a page that ends its ten (page 20 captured), "previous" and "next" get the red style too
+  const link = (n, text = String(n), red = n === pageNo) => `<a href="/epsn/search/advancedSearch.do?advancedSearch=${search.term}&railwayzone=${pageNo === 1 ? "-1" : ""}&dateFrom=${search.dateFrom}&linkVal=department&dateTo=${search.dateTo}&selectDate=TENDER_OPENING_DATE&count=${search.hits.length}&pageNo=${n}" style="text-decoration:underline; color:${red ? "#FF3333" : "#0033FF"};">${text}</a>`;
+  const first = Math.floor((pageNo - 1) / 10) * 10 + 1;
+  const last = Math.min(first + 9, pagesCount);
+  const word = (w) => `<font color="#0033FF">${w}</font>`;
+  const shown = Array.from({ length: last - first + 1 }, (_, i) => link(first + i));
+  if (first > 1) shown.unshift(link(first - 10, word("previous"), pageNo % 10 === 0));
+  if (last < pagesCount) shown.push(link(last + 1, word("next"), pageNo % 10 === 0));
+  const links = pagesCount > 1 ? `<table><tr><td align="center">${shown.join("&nbsp;")}</td></tr></table>` : "";
   return `${renderTenderSearchForm().replace("</body></html>", "")}
 <table width="100%" border="0" cellspacing="0" cellpadding="2"><tr><td width="55%" height="20" align="left" class="formLabel"><b>&nbsp;Tender search results &nbsp;</b><B>${search.hits.length}</B></td></tr></table>
 <table width="100%" border="1"><tr height="20" class="table_head" align="center"><td class="formLabel">Deptt./Rly. Unit&nbsp;</td><td class="formLabel">Tender No&nbsp;</td><td class="formLabel">Tender Title&nbsp;</td><td class="formLabel">Status&nbsp;</td><td class="formLabel">Opening Date/Time&nbsp;</td><td class="formLabel">Due Date/Time&nbsp;</td><td class="formLabel">Due Days&nbsp;</td><td class="formLabel">Actions&nbsp;</td></tr>
