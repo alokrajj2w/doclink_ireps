@@ -32,9 +32,9 @@ globalThis.fetch = async (url) => {
   const u = String(url);
   if (u.includes('/__ext__/')) return new Response('{}', { status: 404 });
   if (recon.mode === 'down') throw new TypeError('Failed to fetch');
-  if (u.endsWith('/api/auth/me')) {
+  if (u.endsWith('/api/doclink/me')) {
     return recon.mode === 'signedIn'
-      ? new Response(JSON.stringify({ id: 7, email: 'a@b.test', name: 'A', roles: ['tendering'] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      ? new Response(JSON.stringify({ id: 7, name: 'A', roles: ['tendering'], can_run_schedules: true, can_manage_schedules: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       : new Response(JSON.stringify({ detail: 'not signed in' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
   }
   if (u.endsWith('/api/auth/providers')) return new Response(JSON.stringify({ password: true, okta: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -292,7 +292,7 @@ test('My downloads (L10): a button for each of the last 3 days with downloads; t
   recon.downloads = (q) => [200, q.get('offset') === '50' ? { count: 53, downloads: [record(51), record(52), record(53)] } : { count: 53, downloads: q.get('limit') === '1' ? first.slice(0, 1) : first }];
   await openDownloads();
   assert.equal($('view-downloads').hidden, false);
-  assert.equal($('downloads-who').textContent, 'Signed in as A (a@b.test)');
+  assert.equal($('downloads-who').textContent, 'Signed in as A');
   const counts = recon.listed.filter((q) => q.get('limit') === '1');
   assert.deepEqual(counts.map((q) => `${q.get('from')}|${q.get('to')}`), [0, 1, 2].map((b) => `${dayBack(b)}|${dayBack(b)}`), 'one count per day back from today, until 3 days had downloads');
   const page = recon.listed.find((q) => q.get('limit') === '50');
@@ -981,7 +981,7 @@ async function workerFetch(url, init = {}) {
   const body = init.body ? String(init.body) : '';
   if (u.origin === RECON) {
     if (u.pathname === '/__ext__/config.json') return answer(200, WORKER_CONFIG);
-    if (u.pathname === '/api/auth/me') return (sw.whoAmI++, answer(200, { id: 7, email: 'a@b.test', name: 'A', roles: ['tendering'], permissions: ['doclink.schedule.run'] }));
+    if (u.pathname === '/api/doclink/me') return (sw.whoAmI++, answer(200, { id: 7, name: 'A', roles: ['tendering'], can_run_schedules: true, can_manage_schedules: false }));
     if (u.pathname === '/api/doclink/schedule/due') return answer(200, sw.due.shift() || { due: [], running: null, next_check_at: null, slots: [] });
     if (u.pathname === '/api/doclink/schedule/claim') return answer(200, { slot: { id: JSON.parse(body).slot_id }, params: {} });
     if (u.pathname === '/api/doclink/schedule/finish') return (sw.finish.push(JSON.parse(body)), answer(200, { slot: {} }));

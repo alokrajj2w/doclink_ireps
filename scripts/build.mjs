@@ -27,8 +27,9 @@
  *     packaged;
  *   - logs from "info" up (DocLink loaded unpacked logs from "debug"): utils/logger.js reads
  *     __DOCLINK_LOG_LEVEL__, set here through esbuild's define. --log-level=<level> changes it;
- *   - stamps the git commit ("abc1234", with "-dirty" when the tree has uncommitted changes,
- *     "unknown" without git) into the manifest's version_name and build-info.json;
+ *   - records the git commit ("abc1234", with "-dirty" when the tree has uncommitted changes,
+ *     "unknown" without git) in build-info.json and the build log. The manifest's version_name,
+ *     which chrome://extensions shows, carries only the version ("1.8.1", "1.8.1 (test build)");
  *   - obfuscates with a fixed seed, so the same sources and devDependencies give the same files.
  *
  * The obfuscator settings avoid selfDefending / debugProtection, which rely on
@@ -388,7 +389,8 @@ async function main() {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const commit = sourceCommit();
   const kind = allowMock ? "test build (--allow-mock)" : "production build";
-  const versionName = `${manifest.version} (${commit}${allowMock ? ", test build" : ""})`;
+  // Users see version_name in chrome://extensions: the version only. The commit stays in build-info.json.
+  const versionName = allowMock ? `${manifest.version} (test build)` : manifest.version;
 
   log(`Building DocLink ${manifest.version} (${commit}) -> dist/doclink/`);
   if (pkg.version && pkg.version !== manifest.version) {

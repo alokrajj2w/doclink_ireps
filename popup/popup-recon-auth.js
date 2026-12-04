@@ -3,7 +3,7 @@
  *
  * With the download log on (config.json "downloadLog", services/download-log.js) every
  * download run needs it, Local or ECM / S3: downloads are recorded for the signed-in user.
- * Starting a run asks the Recon Engine who is signed in (GET /api/auth/me); when nobody is,
+ * Starting a run asks the Recon Engine who is signed in (GET /api/doclink/me); when nobody is,
  * the "Sign in to Recon Engine" page covers the panel until the user signs in (password
  * or Okta) or cancels, and the run does not start. When the Recon Engine cannot be reached
  * at all (down, or no network path to it), as opposed to nobody being signed in, the page
@@ -47,10 +47,10 @@ function setPill(state, text) {
 function renderPill() {
   el.pill.hidden = ctx.getDestination() !== SAVE_DESTINATION.RECON && !isDownloadLogEnabled();
   if (!status) setPill("checking", "Checking…");
-  else if (status.signedIn) setPill("connected", status.user.name || status.user.email);
+  else if (status.signedIn) setPill("connected", status.user.name || "Signed in");
   else if (status.reason === "UNAVAILABLE") setPill("offline", "Unavailable");
   else setPill("login", "Sign in");
-  el.pill.title = status && status.signedIn ? `Recon Engine: signed in as ${status.user.email}${status.user.role ? ` (${status.user.role})` : ""}. Click to sign out.` : isDownloadLogEnabled() ? "Recon Engine sign-in (needed to download: downloads are logged per user)" : "Recon Engine sign-in (for Save to: ECM / S3)";
+  el.pill.title = status && status.signedIn ? `Recon Engine: ${signedInText(status.user)}${status.user.role ? ` (${status.user.role})` : ""}. Click to sign out.` : isDownloadLogEnabled() ? "Recon Engine sign-in (needed to download: downloads are logged per user)" : "Recon Engine sign-in (for Save to: ECM / S3)";
 }
 
 function showError(described) {
@@ -85,12 +85,17 @@ async function refreshOkta() {
   }
 }
 
+/** "signed in as <name>", or "signed in" for a Recon user without a name (DocLink is sent no email). */
+function signedInText(user, start = "signed in") {
+  return user && user.name ? `${start} as ${user.name}` : start;
+}
+
 /** Show the page. With someone signed in it only offers Sign out. */
 function openPage() {
   hideError();
   const signedIn = Boolean(status && status.signedIn);
   el.user.hidden = !signedIn;
-  el.user.textContent = signedIn ? `Signed in as ${status.user.name} (${status.user.email})` : "";
+  el.user.textContent = signedIn ? signedInText(status.user, "Signed in") : "";
   el.form.hidden = signedIn;
   el.btnSignOut.hidden = !signedIn;
   // a run that needs the sign-in whatever Save to says can only be cancelled, not moved to Local
@@ -125,7 +130,7 @@ function settle(answer) {
   }
 }
 
-/** The signed-in Recon user ({ id, email, name, roles, role, isAdmin }) as last checked, or null. */
+/** The signed-in Recon user ({ id, name, roles, role, isAdmin, canRunSchedules, canManageSchedules }) as last checked, or null. */
 export function currentReconUser() {
   return status && status.signedIn ? status.user : null;
 }

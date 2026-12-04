@@ -440,7 +440,8 @@ async function writeQueue(queue) {
 
 /* The Recon user a record belongs to ---------------------------------------- */
 
-/** The Recon user seen last in this context: { id, email } (signed in) or null (signed out, or not known yet). */
+/** The Recon user seen last in this context: { id } (signed in) or null (signed out, or not known yet). Only the id is
+ *  kept: it is what a queued record is checked against before it is posted. */
 let knownUser = null;
 let userCheck = null;
 
@@ -448,14 +449,14 @@ const whoAmIDeps = (deps = {}) => ({ fetch: deps.fetch || fetchOverride || undef
 
 /**
  * Ask the Recon Engine who is signed in, and remember it as the owner of new records.
- * @returns {Promise<{ id: *, email: string }|null|undefined>} the user; null when signed out; undefined when it cannot tell
+ * @returns {Promise<{ id: * }|null|undefined>} the user; null when signed out; undefined when it cannot tell
  */
 function refreshLogUser(deps = {}) {
   if (userCheck) return userCheck;
   userCheck = (async () => {
     try {
       const me = await (deps.whoAmI || reconWhoAmI)(whoAmIDeps(deps));
-      knownUser = me && me.signedIn && me.user ? { id: me.user.id, email: me.user.email || "" } : null;
+      knownUser = me && me.signedIn && me.user ? { id: me.user.id } : null;
       return knownUser;
     } catch {
       // unreachable or no answer: the user seen last stays the owner of new records
@@ -470,13 +471,13 @@ function refreshLogUser(deps = {}) {
 /**
  * The panel's own sign-in check (popup-recon-auth.js) tells the log who is signed in, so a run
  * started from the panel stamps the right user even before its first download-log request.
- * @param {{ id: *, email?: string }|null} user  null: nobody is signed in
+ * @param {{ id: * }|null} user  null: nobody is signed in
  */
 export function setDownloadLogUser(user) {
-  knownUser = user && user.id !== undefined && user.id !== null ? { id: user.id, email: user.email || "" } : null;
+  knownUser = user && user.id !== undefined && user.id !== null ? { id: user.id } : null;
 }
 
-/** The owner stamped on a record queued now: the Recon user seen last ({ id, email }), or null when not known. */
+/** The owner stamped on a record queued now: the Recon user seen last ({ id }), or null when not known. */
 function recordOwner() {
   return knownUser ? { ...knownUser } : null;
 }

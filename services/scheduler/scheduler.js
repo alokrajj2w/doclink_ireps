@@ -94,7 +94,7 @@ const irepsCheckProblem = (code, detail) =>
  * @param {object} deps
  * @param {() => Promise<{ enabled: boolean, types: string[], unknown: string[], reason: string|null }>} deps.loadConfig
  * @param {object} deps.api                 services/scheduler/schedule-api.js
- * @param {() => Promise<{ signedIn: boolean, user?: { name: string, permissions?: string[] } }>} deps.whoAmI
+ * @param {() => Promise<{ signedIn: boolean, user?: { name: string, canRunSchedules?: boolean, canManageSchedules?: boolean } }>} deps.whoAmI
  * @param {object} deps.signals             services/scheduler/local-signals.js
  * @param {() => boolean} deps.isBusy       a manual job (or the bill upload) is running here
  * @param {() => Promise<{ ok: boolean, code?: string, detail?: string|null, account?: { irepsAccountId: string, operatingUnit?: string|null } }>} deps.checkIreps
@@ -272,8 +272,7 @@ export function createScheduler(deps) {
       note("recon", "Not signed in to the Recon Engine: this browser runs no scheduled download until someone signs in.");
       return waitFor("recon", { user: null });
     }
-    const permissions = (who.user && who.user.permissions) || [];
-    const user = { name: (who.user && who.user.name) || "", canRun: permissions.includes(RUN_PERMISSION), canManage: permissions.includes(MANAGE_PERMISSION) };
+    const user = { name: (who.user && who.user.name) || "", canRun: Boolean(who.user && who.user.canRunSchedules), canManage: Boolean(who.user && who.user.canManageSchedules) };
     state.user = user;
     if (!user.canRun) {
       note("permission", `The signed-in Recon Engine user has no ${RUN_PERMISSION} permission: this browser runs no scheduled download.`);

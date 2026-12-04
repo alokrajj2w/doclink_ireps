@@ -563,10 +563,10 @@ Every build also:
   (`"ecmBackendAws": false`) with placeholder client credentials;
 * logs from `info` up (DocLink loaded unpacked logs from `debug`;
   `-- --log-level=debug` makes a build that does too);
-* stamps the git commit into the built manifest's `version_name`, which
-  `chrome://extensions` shows (`1.5.0 (97185b8)`; `-dirty` when the tree had
-  uncommitted changes, `test build` for `--allow-mock`), and into
-  `build-info.json`;
+* records the git commit in `build-info.json` and the build log (`97185b8`;
+  `-dirty` when the tree had uncommitted changes). The built manifest's
+  `version_name`, which `chrome://extensions` shows, carries only the version
+  (`1.8.1`; `1.8.1 (test build)` for `--allow-mock`);
 * obfuscates with a fixed seed: the same sources and `package-lock.json` give
   the same files.
 
@@ -700,8 +700,8 @@ override of `viewBills.do` with `test/fixtures/login-page.html`,
   request. The logger (`utils/logger.js`) additionally redacts anything that
   looks like `Cookie:`, `JSESSIONID` (also quoted or as a JSON key), a session
   id, `Authorization:`, a token (also in JSON, escaped JSON and the Struts token
-  field of a page), an OAuth `code` / `state` in a URL, a client secret, an API
-  key or a password.
+  field of a page), an OAuth `code` / `state` / `nonce` / `code_challenge` in a
+  URL or form body, a client secret, an API key or a password.
 * Network calls are restricted to `IREPS_CONFIG.baseUrl`; `buildIrepsUrl`
   refuses any other origin. When `config.json` cannot be read, or has no
   valid `"target"` (`"mock"` or `"real"`), there is no IREPS URL at all:
@@ -1414,7 +1414,7 @@ DocLink works with two separate logins:
 **When the page appears.** With the download log on (§18), starting any
 download (Bill Status, CRN, R-NOTE, MA, PO, IC, the batches, tender, pending
 correspondence), Local or ECM / S3, asks the Recon Engine who is signed in
-(`GET /api/auth/me`). When nobody is, the sign-in page covers the panel (a
+(`GET /api/doclink/me`). When nobody is, the sign-in page covers the panel (a
 running job is untouched); it covers the Go to IREPS gate too, and only the
 Already downloaded question covers it (one page at a time, never a blank
 panel); **Cancel** leaves the run unstarted
@@ -1423,8 +1423,17 @@ panel); **Cancel** leaves the run unstarted
 Save to back to Local and the run saves locally.
 
 **Password.** Any Recon Engine user (`scripts/create_user.py` in the
-recon-engine repo) signs in with `POST /api/auth/login`; wrong password,
+recon-engine repo) signs in with `POST /api/doclink/login`; wrong password,
 no role and the 5-minute lockout after 8 failures each have their own message.
+
+**What DocLink is told about the user.** The sign-in answers and
+`GET /api/doclink/me` give the user's id, name and roles, and two yes/no
+flags: `can_run_schedules` (runs scheduled downloads, §23) and
+`can_manage_schedules` (edits them). The Recon Engine sends DocLink no email
+and no permission list, so DocLink shows "Signed in as <name>" ("Signed in"
+for a user without a name), and the download log keeps only the user's id on
+queued records. The schedule replies name who ran a slot by name only.
+These DocLink routes need a Recon Engine from 4 Dec 2026 or later.
 
 **Okta.** **Sign in with Okta** is offered when `config.json` `okta` is set
 and the Recon backend has Okta configured (`GET /api/auth/providers`):
@@ -1435,9 +1444,15 @@ and the Recon backend has Okta configured (`GET /api/auth/providers`):
 2. It opens it only if it is the Okta app `config.json` names (`issuer`,
    `clientId`), with `chrome.identity.launchWebAuthFlow`.
 3. Okta returns `?code=&state=` to the extension redirect; DocLink hands them
-   to `GET /api/auth/okta/extension/finish`, where the backend exchanges the
-   code with its client secret and opens the same session as a password
-   sign-in.
+   to `POST /api/auth/okta/extension/finish` as a form body (never in the URL,
+   which access logs keep), where the backend exchanges the code with its
+   client secret and opens the same session cookie as a password sign-in.
+   DocLink uses that cookie for every Recon call; it never holds a bearer
+   token. Signing out ends the session on the Recon Engine too.
+
+   The Recon Engine must be a version that accepts this POST (3 Dec 2026 or
+   later) before a DocLink build with it ships; older builds keep working
+   through the Recon Engine's GET form until it is removed.
 
 ```json
 "okta": {

@@ -134,7 +134,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
     eq(sent.posted, 2);
     eq(storage.data[queueKey].length, 0);
     eq(posts().length, 1);
-    assert(fetch.calls.some((c) => c.url.endsWith("/api/auth/me")), "a flush first asks who is signed in (M18)");
+    assert(fetch.calls.some((c) => c.url.endsWith("/api/doclink/me")), "a flush first asks who is signed in (M18)");
     eq(posts()[0].body.records.map((r) => r.doc_key).join(), "po:A,po:B");
     eq(JSON.stringify(Object.keys(posts()[0].body.records[0]).sort()), JSON.stringify(["destination", "doc_key", "doc_type", "filename"]), "the queue's own fields (qid, user) are not sent");
     const callsBefore = fetch.calls.length;
@@ -154,7 +154,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
     for (const k of ["A", "B", "BAD", "C", "D"]) await logDownload(downloadRecord({ docType: "po", key: `po:${k}` }, { filename: `${k}.pdf` }));
     const accepted = [];
     const fetch = async (url, init = {}) => {
-      if (String(url).endsWith("/api/auth/me")) return json(404, {});
+      if (String(url).endsWith("/api/doclink/me")) return json(404, {});
       const body = JSON.parse(init.body);
       if (body.records.some((r) => r.doc_key === "po:BAD")) return json(422, { detail: { error: "INVALID", detail: "doc_key" } });
       accepted.push(...body.records.map((r) => r.doc_key));
@@ -190,7 +190,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
     for (const k of ["A", "B"]) await logDownload(downloadRecord({ docType: "po", key: `po:${k}` }, { filename: `${k}.pdf` }));
     const posts = [];
     const fetch = async (url, init = {}) => {
-      if (String(url).endsWith("/api/auth/me")) return json(404, {});
+      if (String(url).endsWith("/api/doclink/me")) return json(404, {});
       posts.push(JSON.parse(init.body).records.map((r) => r.doc_key).join());
       return brokenAnswer(201);
     };
@@ -202,7 +202,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
 
     // a 2xx page that is not the Recon Engine's answer (a proxy's page): kept for the next flush
     await logDownload(downloadRecord({ docType: "po", key: "po:C" }, { filename: "C.pdf" }));
-    const page = async (url) => (String(url).endsWith("/api/auth/me") ? json(404, {}) : new Response("<html><body>Please sign in</body></html>", { status: 200, headers: { "Content-Type": "text/html" } }));
+    const page = async (url) => (String(url).endsWith("/api/doclink/me") ? json(404, {}) : new Response("<html><body>Please sign in</body></html>", { status: 200, headers: { "Content-Type": "text/html" } }));
     const kept = await flushDownloadLog({ fetch: page });
     eq(kept.posted, 0);
     eq(kept.code, "DOWNLOAD_LOG_UNAVAILABLE");
@@ -229,7 +229,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
     };
     configureDownloadLog({ storage: flaky, context: "test" });
     await logDownload(downloadRecord({ docType: "po", key: "po:A" }, { filename: "A.pdf" }));
-    setDownloadLogUser({ id: 9, email: "other@x.test" });
+    setDownloadLogUser({ id: 9 });
     await logDownload(downloadRecord({ docType: "po", key: "po:OTHER" }, { filename: "o.pdf" }));
     setDownloadLogUser(null);
     const queued = () => storage.data[queueKey].map((r) => r.doc_key).join();
@@ -241,7 +241,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
 
     const posted = [];
     const fetch = async (url, init = {}) => {
-      if (String(url).endsWith("/api/auth/me")) return json(404, {});
+      if (String(url).endsWith("/api/doclink/me")) return json(404, {});
       posted.push(...JSON.parse(init.body).records.map((r) => r.doc_key));
       return json(201, { logged: 1 });
     };
@@ -260,9 +260,9 @@ export async function runDownloadLogTests({ test, assert, eq }) {
   await test("download log (M18): a record belongs to the Recon user who saved it; a flush sends only the signed-in user's", async () => {
     const storage = memoryStorage();
     configureDownloadLog({ storage, context: "test" });
-    setDownloadLogUser({ id: 1, email: "a@x.test" });
+    setDownloadLogUser({ id: 1 });
     await logDownload(downloadRecord({ docType: "po", key: "po:BY-A" }, { filename: "a.pdf" }));
-    setDownloadLogUser({ id: 2, email: "b@x.test" });
+    setDownloadLogUser({ id: 2 });
     await logDownload(downloadRecord({ docType: "po", key: "po:BY-B" }, { filename: "b.pdf" }));
     setDownloadLogUser(null);
     await logDownload(downloadRecord({ docType: "po", key: "po:NOBODY" }, { filename: "n.pdf" }));
@@ -270,7 +270,7 @@ export async function runDownloadLogTests({ test, assert, eq }) {
       const fn = fakeRecon();
       const sent = [];
       const wrapped = async (url, init = {}) => {
-        if (String(url).endsWith("/api/auth/me")) return json(200, { id, email: `${id}@x.test`, name: String(id), roles: [] });
+        if (String(url).endsWith("/api/doclink/me")) return json(200, { id, name: String(id), roles: [] });
         if (String(url).endsWith("/api/doclink/downloads")) sent.push(...JSON.parse(init.body).records.map((r) => r.doc_key));
         return fn(url, init);
       };

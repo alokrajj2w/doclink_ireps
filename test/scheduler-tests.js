@@ -35,7 +35,7 @@ import { accountFromHomeDocument } from "../utils/ireps-account.js";
 
 const T0 = Date.parse("2026-11-17T03:30:00Z"); // 09:00 IST
 const ON = { enabled: true, types: [...SCHEDULE_TYPES], unknown: [], reason: null };
-const ADMIN = { signedIn: true, user: { name: "Priya", permissions: ["read", "doclink.schedule.run", "doclink.schedule.manage"] } };
+const ADMIN = { signedIn: true, user: { name: "Priya", canRunSchedules: true, canManageSchedules: true } };
 const ACCOUNT = { irepsAccountId: "833", operatingUnit: "Hosur" };
 
 const slot = (id, docType, extra = {}) => ({ id, doc_type: docType, slot_date: "2026-11-17", status: "pending", ...extra });
@@ -200,7 +200,7 @@ export async function runSchedulerTests({ test, assert, eq }) {
   });
 
   await test("Scheduler: without doclink.schedule.run nothing is asked or claimed", async () => {
-    const h = harness({ who: { signedIn: true, user: { name: "Viewer", permissions: ["read"] } } });
+    const h = harness({ who: { signedIn: true, user: { name: "Viewer", canRunSchedules: false, canManageSchedules: false } } });
     await h.scheduler.wake("alarm", { force: true });
     eq(h.calls.due.length, 0);
     eq(h.scheduler.getState().waitingFor, "permission");
