@@ -10,11 +10,11 @@
  * Both ways end in the backend's own httponly session cookie, which Chrome keeps in its
  * cookie jar and sends with every credentials: "include" request to reconBaseUrl:
  *
- *   password  POST {reconBaseUrl}/api/auth/login {email, password}
+ *   password  POST {reconBaseUrl}/api/doclink/login {email, password}
  *   Okta      GET  {reconBaseUrl}/api/auth/okta/extension/start?redirect_uri=<chromiumapp>
  *             -> chrome.identity.launchWebAuthFlow(authorize_url) -> ?code=&state=
- *             GET  {reconBaseUrl}/api/auth/okta/extension/finish?code=&state=
- *   who       GET  {reconBaseUrl}/api/auth/me
+ *             POST {reconBaseUrl}/api/auth/okta/extension/finish  (form body code=&state=)
+ *   who       GET  {reconBaseUrl}/api/doclink/me
  *   sign out  POST {reconBaseUrl}/api/auth/logout
  *
  * The Okta client SECRET, state, nonce and PKCE verifier stay in the backend; DocLink
@@ -22,6 +22,10 @@
  * app config.json names (okta.issuer, okta.clientId). The redirect it registers is
  * https://<extension id>.chromiumapp.org/<okta.redirectPath>, which must also be a
  * sign-in redirect URI of that Okta app.
+ *
+ * The sign-in answers and /api/doclink/me give DocLink's view of the user: id, name, roles
+ * and two yes/no flags for the scheduled downloads. The Recon Engine sends DocLink no email
+ * and no permission list (its web app's /api/auth/me still does).
  *
  * Nothing here stores anything: no password, cookie or token is written, logged or read
  * back. A typed password goes once to the Recon Engine and is dropped.
@@ -85,20 +89,27 @@ export function confirmReconSignIn({ always = false, allowOffline = false } = {}
 
 /**
  * @typedef {Object} ReconUser
- * @property {number} id
- * @property {string} email
- * @property {string} name
+ * @property {number} id     stamps the download log's queued records
+ * @property {string} name   "" when the Recon user has none
  * @property {string[]} roles   e.g. ["tendering"], ["admin"] (recon-engine app/permissions.py)
  * @property {string} role      the roles as one line, for display ("admin, finance")
  * @property {boolean} isAdmin  holds the admin role (sees every user's downloads)
+ * @property {boolean} canRunSchedules     may run scheduled downloads (doclink.schedule.run)
+ * @property {boolean} canManageSchedules  may edit the schedules (doclink.schedule.manage)
  */
 
-/** The Recon user from /api/auth/me or a sign-in answer: `roles` (a list), or a single `role` from an older backend. */
+/** The Recon user from /api/doclink/me or a sign-in answer: `roles` (a list), or a single `role` from an older backend. */
 function userFrom(body) {
   const roles = Array.isArray(body.roles) ? body.roles.map(String) : body.role ? [String(body.role)] : [];
-  // permissions: what the roles allow (the scheduler checks doclink.schedule.run / .manage)
-  const permissions = Array.isArray(body.permissions) ? body.permissions.map(String) : [];
-  return { id: body.id, email: body.email || "", name: body.name || body.email || "", roles, role: roles.join(", "), isAdmin: roles.includes("admin"), permissions };
+  return {
+    id: body.id,
+    name: body.name ? String(body.name) : "",
+    roles,
+    role: roles.join(", "),
+    isAdmin: roles.includes("admin"),
+    canRunSchedules: body.can_run_schedules === true,
+    canManageSchedules: body.can_manage_schedules === true
+  };
 }
 
 /** The Okta redirect DocLink uses, e.g. https://<id>.chromiumapp.org/okta ("" outside an extension). */
@@ -138,7 +149,7 @@ function unavailable(response, body) {
  * @returns {Promise<{ signedIn: true, user: ReconUser } | { signedIn: false, reason: string }>}
  */
 export async function reconWhoAmI(deps = {}) {
-  const { response, body } = await call("/api/auth/me", { method: "GET" }, deps);
+  const { response, body } = await call("/api/doclink/me", { method: "GET" }, deps);
   if (response.ok && body) return { signedIn: true, user: userFrom(body) };
   if (response.status === 401) return { signedIn: false, reason: "NOT_AUTHENTICATED" };
   if (response.status === 403) return { signedIn: false, reason: errorCode(body) || "NO_ACCESS" };
@@ -159,7 +170,7 @@ export async function reconProviders(deps = {}) {
  */
 export async function reconSignIn(email, password, deps = {}) {
   const { response, body } = await call(
-    "/api/auth/login",
+    "/api/doclink/login",
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: String(email || "").trim(), password: String(password || "") }) },
     deps
   );
@@ -264,7 +275,8 @@ export async function reconOktaSignIn(deps = {}) {
   const state = params.get("state");
   if (!code || !state) throw new ReconAuthError(RECON_AUTH_ERROR.OKTA_FAILED, { detail: "Okta returned no code" });
 
-  const finish = await call(`/api/auth/okta/extension/finish?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, { method: "GET" }, deps);
+  // A form body, never the URL: access logs and proxies keep URLs.
+  const finish = await call("/api/auth/okta/extension/finish", { method: "POST", body: new URLSearchParams({ code, state }) }, deps);
   if (finish.response.ok && finish.body) {
     logger.info("Signed in to the Recon Engine", { via: "okta", roles: userFrom(finish.body).roles });
     return userFrom(finish.body);

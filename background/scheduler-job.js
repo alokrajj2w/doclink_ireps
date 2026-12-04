@@ -18,7 +18,7 @@
  * Off unless config.json "schedular_phase1" / "schedular_phase2" say otherwise (services/scheduler/schedule-types.js).
  */
 
-import { createScheduler, RUN_PERMISSION, MANAGE_PERMISSION } from "../services/scheduler/scheduler.js";
+import { createScheduler } from "../services/scheduler/scheduler.js";
 import { createScheduleApi, ScheduleApiError } from "../services/scheduler/schedule-api.js";
 import { createLocalSignals } from "../services/scheduler/local-signals.js";
 import { createRunnerFactory } from "../services/scheduler/runners.js";
@@ -269,8 +269,7 @@ export function createSchedulerJob(deps) {
     let user = st.user;
     try {
       const who = await reconWhoAmI();
-      const permissions = (who.signedIn && who.user.permissions) || [];
-      user = who.signedIn ? { name: who.user.name, canRun: permissions.includes(RUN_PERMISSION), canManage: permissions.includes(MANAGE_PERMISSION) } : null;
+      user = who.signedIn ? { name: who.user.name, canRun: who.user.canRunSchedules === true, canManage: who.user.canManageSchedules === true } : null;
     } catch (error) {
       logger.debug("Scheduler: Recon sign-in not checked for the Schedule view", error);
     }

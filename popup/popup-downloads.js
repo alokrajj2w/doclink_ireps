@@ -323,7 +323,8 @@ async function open() {
   const signedIn = await ctx.ensureSignedIn();
   const user = ctx.currentUser();
   el.allWrap.hidden = !(user && user.isAdmin);
-  el.who.textContent = user ? `Signed in as ${user.name || user.email}${user.email && user.name && user.name !== user.email ? ` (${user.email})` : ""}` : "";
+  // the Recon Engine sends DocLink no email: the name, or nothing for a user without one
+  el.who.textContent = user ? (user.name ? `Signed in as ${user.name}` : "Signed in") : "";
   if (!signedIn) {
     el.list.replaceChildren();
     el.summary.textContent = "";

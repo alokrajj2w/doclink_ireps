@@ -57,7 +57,7 @@ The two builds differ:
   - It drops the mock and localhost host permissions from the built manifest and logs from info up.
   - It stops when config.json holds what looks like a real credential (8 or more characters under a credential key), or when a URL DocLink uses points at localhost or is not covered by the remaining permissions.
 - **A `--allow-mock` build is for testing.** It accepts any target and keeps every host permission. Its `version_name` says "test build".
-- **Every build** stamps the git commit (short SHA, "-dirty" when there are uncommitted changes) into the manifest's `version_name` and into `build-info.json`.
+- **Every build** records the git commit (short SHA, "-dirty" when there are uncommitted changes) in `build-info.json` and the build log. The manifest's `version_name`, which `chrome://extensions` shows, carries only the version (`1.8.1`, or `1.8.1 (test build)`).
 - **Builds are reproducible.** The tool versions are pinned and the obfuscator seed is fixed.
 - **The obfuscator's control-flow flattening stays off.** In javascript-obfuscator 4.2.2 it can route a spread call through a two-argument helper and drop arguments. In a 15 Nov 2026 build it did this to `utils/logger.js`, and the panel's console lines lost their message. The other obfuscator options are unaffected.
 
@@ -151,7 +151,7 @@ After code changes, reload DocLink in `chrome://extensions`.
   - The Recon gateway's `document_kinds.toml` must learn the two fields before `ecmBackendAws: true`.
 - The ECM's live schema and type vocabulary are the source of truth. Check them with `GET /nuxeo/api/v1/config/schemas/InvoiceCertificateSchema` and `GET /nuxeo/api/v1/directory/invoice_certificate_document_types` before adding a field or kind; `node scripts/check-ecm-schema.mjs` makes both calls and compares them with the catalog. A property the schema lacks makes Nuxeo answer HTTP 400 "No such property".
 
-**Two logins.** Login 1 is IREPS (manual, security key). DocLink only checks it. Login 2 is the Recon Engine (password or Okta via `chrome.identity`; `services/recon-auth.js`, `popup/popup-recon-auth.js`). The Recon login is required for every run while `downloadLog.enabled` is true. When the Recon Engine cannot be reached at all (as opposed to nobody being signed in), the sign-in page also offers "Download without the Recon Engine": the run saves locally and its log records wait in the queue.
+**Two logins.** Login 1 is IREPS (manual, security key). DocLink only checks it. Login 2 is the Recon Engine (password or Okta via `chrome.identity`; `services/recon-auth.js`, `popup/popup-recon-auth.js`). The Recon login is required for every run while `downloadLog.enabled` is true. When the Recon Engine cannot be reached at all (as opposed to nobody being signed in), the sign-in page also offers "Download without the Recon Engine": the run saves locally and its log records wait in the queue. DocLink signs in with `POST /api/doclink/login` and asks who is signed in with `GET /api/doclink/me`; the Recon Engine sends it the user's id, name, roles and two flags (`can_run_schedules`, `can_manage_schedules`), never the email or the permission list, and names other users by name only (`done_by`, `holder`). Don't add back a field DocLink does not use.
 
 **Extension ID and Okta.** The public `"key"` in `manifest.json` pins the extension ID to `cglncbgakabfoenpkbaoigpclmgkklcl` for every copy (unpacked from any folder, or the `dist/` build). The Okta app's sign-in redirect URI is `https://cglncbgakabfoenpkbaoigpclmgkklcl.chromiumapp.org/okta` (`okta.redirectPath`). No sign-out redirect is needed, because Sign out only ends the Recon session. Changing or removing `"key"` changes the ID and breaks Okta sign-in. The matching private key (`doclink-key.pem`) is kept outside the repo and must never be committed, shared or packaged. It's only needed to publish to the Chrome Web Store.
 
@@ -185,7 +185,7 @@ After code changes, reload DocLink in `chrome://extensions`.
 
 - No runtime dependencies. XLSX, ZIP and PDF are written by hand (`utils/xlsx-writer.js`, `utils/zip-writer.js`, `services/pdf-service.js`). esbuild and javascript-obfuscator are build-only.
 - IREPS values are reproduced verbatim. `----`, `-`, `NA`, `N/A` and empty become `null`. Nothing is calculated or de-duplicated. CSV cells that Excel would run as formulas get a leading apostrophe (`csvSafeText`); plain numbers stay as IREPS gave them.
-- Log through `utils/logger.js`, which redacts tokens, cookies, session ids, secrets, API keys, JSON tokens (also escaped inside another JSON string), an OAuth `code` / `state` in a URL and the Struts token field. Never log tokens, cookies or ECM secrets.
+- Log through `utils/logger.js`, which redacts tokens, cookies, session ids, secrets, API keys, JSON tokens (also escaped inside another JSON string), an OAuth `code` / `state` / `nonce` / `code_challenge` in a URL or form body and the Struts token field. Never log tokens, cookies or ECM secrets.
 - Read-only toward IREPS, with one exception: **Upload Bill to IREPS** (`services/bill-upload/`, `background/bill-upload-job.js`, `popup/popup-bill-upload.js`).
   - What it writes, each step only after the user starts it:
     - the draft bill (`saveBillHeader.do`, `saveBillDetails.do`);

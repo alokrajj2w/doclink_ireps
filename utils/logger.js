@@ -74,8 +74,9 @@ const REDACTION_PATTERNS = [
   [/(x-csrf-token\s*[:=]\s*)[^\n]*/gi, "$1[REDACTED]"],
   // name=value / name: value (query strings, form bodies, headers), the value quoted or not: TOKEN=..., client_secret=..., x-api-key: ..., sessionId=...
   [new RegExp(String.raw`(${SECRET_NAME}\s*[:=]\s*)(?:"[^"\n]*"?|'[^'\n]*'?|[^\s&"',;<>]+)`, "gi"), "$1[REDACTED]"],
-  // an OAuth answer in a URL or a form body: ?code=...&state=... (the Okta sign-in's redirect, the code exchange)
-  [/((?:^|[?&#])(?:code|state)=)[^&#\s"'<>]+/gim, "$1[REDACTED]"],
+  // an OAuth answer or request in a URL or a form body: ?code=...&state=... (the Okta sign-in's redirect,
+  // the code exchange), and the nonce / PKCE challenge of an authorize URL
+  [/((?:^|[?&#])(?:code|state|nonce|code_challenge)=)[^&#\s"'<>]+/gim, "$1[REDACTED]"],
   // JSON "name": "value", also escaped inside another JSON string ({\"access_token\":\"...\"}): up to the
   // value's own closing quote (an escaped quote inside the value does not end it), or the end of the line
   [new RegExp(String.raw`(${SECRET_JSON_NAME}\k<q>")[^\n]*?((?<!\\)\k<q>"|$)`, "gim"), "$1[REDACTED]$3"],

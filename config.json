@@ -29,7 +29,7 @@
     "documents": ["NIT", "CounterOffer", "LOA", "Tabulation", "Correspondence", "Negotiation"]
   },
   "//ecm": "Save to: ECM / S3 for IC, PO, MA and tender documents. ecmBackendAws=true sends them through the Recon Engine's ECM gateway (POST {reconBaseUrl}/api/ecm/documents, Recon sign-in needed); false calls the ECM (Nuxeo) directly from DocLink with the client credentials below (local testing). env = TEST or PROD picks the ECM folders (services/ecm-catalog.js); domain's origin must also be in manifest.json host_permissions. Never put a real client id / secret here: put them in config.local.json (same shape, gitignored, never packaged), which overrides this file.",
-  "ecmBackendAws": false,
+  "ecmBackendAws": true,
   "ecm": {
     "env": "TEST",
     "domain": "http://wctsrvecmtstsn1.wabtec.com:8080",
