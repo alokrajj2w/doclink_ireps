@@ -226,7 +226,7 @@ export function hubPage(bills, draftFor) {
     <li>Come back here and click the bill's number in the table to see the field check, or open the PO's <b>Bills for Pay</b> tab and click <b>Open bill</b> to see the values in the boxes.</li>
   </ol>
 
-  <p><b>Find it in ECM</b> and <b>Get documents from ECM</b> also need DocLink pointed at this mock's ECM. Add this to <code>config.local.json</code> and reload DocLink. Remove it again before using the real ECM.</p>
+  <p><b>Find it in ECM</b> and the documents of step 5 (<b>Sign &amp; upload to IREPS</b>) also need DocLink pointed at this mock's ECM. Add this to <code>config.local.json</code> and reload DocLink. Remove it again before using the real ECM. Signing needs the IREPS signer (eMudhra) on this computer: the mock has none.</p>
   <pre>"ecm": { "domain": "http://localhost:8765", "clientId": "mock", "clientSecret": "mock" }</pre>
 
   <h2>Test by hand, as on the screenshots</h2>

@@ -799,14 +799,15 @@
 
     <!-- ===================== Bill upload view (popup-bill-upload.js) =====================
          ECM invoice -> IREPS supplier bill, step by step, started by hand. Nothing is written
-         to IREPS before "Create draft bill"; signing and submitting stay in IREPS. -->
+         to IREPS before "Create draft bill"; each document is signed by the user in the IREPS
+         signer, and the final Sign & Submit stays in IREPS. -->
     <section id="view-upload" class="view" hidden>
       <article class="card bill-upload">
         <div class="card-heading">
           <h2>Upload Bill to IREPS</h2>
           <button id="btn-bill-back" class="btn btn-secondary btn-back" type="button">Back</button>
         </div>
-        <p class="card-text">DocLink reads the receipt in IREPS and the invoice in ECM, checks them, and fills the bill header and item. You then attach the documents, sign and submit in IREPS.</p>
+        <p class="card-text">DocLink reads the receipt in IREPS and the invoice in ECM, checks them, fills the bill header and item, and uploads the bill's documents from ECM, each signed with your DSC. You then submit the bill in IREPS.</p>
 
         <section class="doc-results" id="bill-step-find">
           <h3 class="section-heading">1. Receipt</h3>
@@ -893,27 +894,17 @@
         </section>
 
         <section class="doc-results" id="bill-step-docs" hidden>
-          <h3 class="section-heading">5. Documents</h3>
-          <button id="btn-bill-docs" class="btn btn-secondary" type="button">
-            <span class="btn-spinner" aria-hidden="true"></span>
-            <span class="btn-label">Get documents from ECM</span>
-          </button>
+          <h3 class="section-heading">5. Sign &amp; upload to IREPS</h3>
+          <p class="field-hint" id="bill-docs-hint"></p>
           <ul id="bill-docs" class="bill-list" hidden></ul>
-          <button id="btn-bill-docs-folder" class="btn btn-link" type="button" hidden>Show in folder</button>
-          <div id="bill-upload-doc" class="bill-upload-doc" hidden>
-            <h3 class="section-heading">Upload a document to IREPS</h3>
-            <p class="field-hint" id="bill-upload-doc-hint"></p>
-            <label class="field"><span class="field-label">PDF (below 8 MB)</span><input id="bill-upload-doc-file" type="file" accept="application/pdf,.pdf"></label>
-            <label class="field"><span class="field-label">Document</span><select id="bill-upload-doc-type"></select></label>
-            <label class="field"><span class="field-label">Description in IREPS (min. 5 characters)</span><input id="bill-upload-doc-desc" type="text" maxlength="100" autocomplete="off"></label>
-            <button id="btn-bill-upload-doc" class="btn btn-primary" type="button" disabled>
-              <span class="btn-spinner" aria-hidden="true"></span>
-              <span class="btn-label">Sign &amp; upload to IREPS</span>
-            </button>
-            <p class="field-hint">The IREPS signer opens: select your DSC and enter the PIN. Keep the IREPS tab open.</p>
-            <p class="field-hint" id="bill-upload-doc-status" hidden></p>
-            <ul id="bill-on-ireps" class="bill-list" hidden></ul>
-          </div>
+          <button id="btn-bill-docs-again" class="btn btn-link" type="button" hidden>Look in ECM again</button>
+          <button id="btn-bill-sign-upload" class="btn btn-primary" type="button" disabled>
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-label">Sign &amp; upload to IREPS</span>
+          </button>
+          <p class="field-hint" id="bill-sign-hint"></p>
+          <p class="field-hint" id="bill-on-ireps-title" hidden></p>
+          <ul id="bill-on-ireps" class="bill-list" hidden></ul>
           <div id="bill-next" hidden>
             <h3 class="section-heading">Finish in IREPS</h3>
             <ol class="instructions" id="bill-next-steps"></ol>

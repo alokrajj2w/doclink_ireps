@@ -63,7 +63,9 @@ import {
   addDocumentToBill,
   confirmCheckedInIreps,
   unknownOutcome,
-  collectBillDocuments,
+  listBillDocuments,
+  signAndUploadDocuments,
+  billDocumentFileName,
   documentNeed
 } from "../services/bill-upload/bill-upload-service.js";
 import { tabFetch, tabSaveFile } from "../services/bill-upload/tab-transport.js";
@@ -82,6 +84,7 @@ import {
   irepsFileName,
   billDocumentsDir,
   uploadBillDocument,
+  bytesToBase64,
   UPLOAD_DOCUMENT_FIELDS
 } from "../services/bill-upload/bill-document-upload.js";
 
@@ -544,7 +547,7 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
     resetEcmDirectState();
   });
 
-  await test("bill upload: ECM document query (types + invoice / PO + both sites) and the local document set", async () => {
+  await test("bill upload: ECM document query (types + invoice / PO + both sites) and the bill's document list (read only, nothing saved)", async () => {
     const q = billDocumentsQuery({ kinds: ["generatedMerge", "workCertificate"], field: "invoice_number", value: "1061000262", env: "TEST" });
     assert(q.includes("InvoiceCertificateSchema:type IN ('generatedMerge', 'workCertificate')"), q);
     assert(q.includes("InvoiceCertificateSchema:invoiceNumber = '1061000262'"), q);
@@ -553,29 +556,24 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
     eq(documentNeed(BILL_DOCUMENTS.find((d) => d.code === "IC"), "TPI"), "required");
     eq(documentNeed(BILL_DOCUMENTS.find((d) => d.code === "EDECL"), "CONSG"), "required");
 
-    const pdf = (n) => new Uint8Array([37, 80, 68, 70, 45, ...new Array(n).fill(32)]);
-    const docs = BILL_DOCUMENTS.map((document) => ({ document, uid: ["INVOICE", "GCWC", "MODVAT", "WTC", "PO"].includes(document.code) ? `uid-${document.code}` : null, others: document.code === "PO" ? 2 : 0 }));
-    const saved = [];
-    const result = await collectBillDocuments(
-      { invoice: { invoiceNumber: "1061000262" }, receipt: { poNo: "40265077101806" }, inspectionAgency: "CONSG" },
-      {
-        findBillDocuments: async (key) => (eq(key.invoiceNumber, "1061000262"), docs),
-        fetchBillDocument: async (uid) => ({ bytes: uid === "uid-WTC" ? new TextEncoder().encode("<html>login</html>") : uid === "uid-MODVAT" ? pdf(MAX_DOCUMENT_BYTES) : pdf(10) }),
-        saveFile: async (bytes, path) => (saved.push(path), { downloadId: saved.length, filename: path.split("/").pop() })
-      }
+    const docs = BILL_DOCUMENTS.map((document) => ({ document, uid: ["INVOICE", "GCWC", "MODVAT", "WTC", "PO"].includes(document.code) ? `uid-${document.code}` : null, filename: null, others: document.code === "PO" ? 2 : 0 }));
+    const asked = [];
+    const rows = await listBillDocuments(
+      { invoice: { invoiceNumber: " 1061000262 " }, receipt: { poNo: "40265077101806" }, inspectionAgency: "CONSG" },
+      { findBillDocuments: async (...args) => (asked.push(args), docs) }
     );
-    eq(result.folder, "DocLink/IREPS/BillUpload/1061000262");
-    eq(saved.join(), "DocLink/IREPS/BillUpload/1061000262/1061000262_INVOICE.pdf,DocLink/IREPS/BillUpload/1061000262/1061000262_GCWC.pdf,DocLink/IREPS/BillUpload/1061000262/1061000262_PO.pdf");
-    const by = Object.fromEntries(result.documents.map((d) => [d.code, d]));
-    eq(by.INVOICE.status, "saved");
+    eq(JSON.stringify(asked), JSON.stringify([[{ invoiceNumber: "1061000262", poNumber: "40265077101806" }]]), "looked up by invoice and PO, with no IREPS transport");
+    eq(rows.map((r) => r.code).join(), BILL_DOCUMENTS.map((d) => d.code).join(), "one row per document type, in order");
+    const by = Object.fromEntries(rows.map((r) => [r.code, r]));
+    eq(by.INVOICE.uid, "uid-INVOICE");
     eq(by.INVOICE.fileDesc, "INVOICE");
-    eq(by.MODVAT.status, "too-large");
-    eq(by.WTC.status, "invalid");
-    eq(by.EDECL.status, "missing");
+    eq(by.EDECL.uid, null);
     eq(by.EDECL.need, "required");
     eq(by.IC.need, "not-needed");
-    assert(/2 older/.test(by.PO.note), by.PO.note);
-    eq(result.missingRequired.join(), "Modvat Declaration,WTC (Work Test Certificate),E-Declaration");
+    eq(by.PO.others, 2);
+    eq(billDocumentFileName({ invoiceNumber: "1061000262", poNumber: "40265077101806" }, "GCWC"), "1061000262_GCWC.pdf");
+    eq(billDocumentFileName({ invoiceNumber: "INV/26 01", poNumber: "4026" }, "INVOICE"), "INV-2601_INVOICE.pdf", "a '/' is no folder, a space is dropped as IREPS does");
+    eq(billDocumentFileName({ invoiceNumber: "", poNumber: "40265077101806" }, "PO"), "40265077101806_PO.pdf");
   });
 
   /* ------------------------------------------------------- the flow */
@@ -868,43 +866,52 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
 
   await test("bill upload panel (L13): Finish in IREPS asks only for the documents that are not on the bill yet", () => {
     const receipt = { source: "RNOTE", poNo: "11260000100001" };
-    const row = (code, label, fileDesc, need, status) => ({ code, label, fileDesc, need, status });
+    const row = (code, label, fileDesc, need, uid, result = null) => ({ kind: code, code, label, fileDesc, need, uid, result });
     const documents = {
-      folder: "DocLink/IREPS/BillUpload/1331000901",
-      documents: [
-        row("INVOICE", "Invoice", "INVOICE", "required", "saved"),
-        row("GCWC", "GC/WC", "GUARANTEE WARRANTY CERTIFICATE", "required", "saved"),
-        row("EDECL", "E-Declaration", "E INVOICING DECLARATION", "required", "missing"),
-        row("IC", "IC", "INSPECTION CERTIFICATE", "not-needed", "saved"),
-        row("MA", "DP/MA", "MODIFICATION ADVICE", "optional", "missing"),
-        row("PO", "PO copy", "PURCHASE ORDER", "optional", "saved")
+      billRegNo: "3900001",
+      rows: [
+        row("INVOICE", "Invoice", "INVOICE", "required", "u1"),
+        row("GCWC", "GC/WC", "GUARANTEE WARRANTY CERTIFICATE", "required", "u2"),
+        row("EDECL", "E-Declaration", "E INVOICING DECLARATION", "required", null),
+        row("IC", "IC", "INSPECTION CERTIFICATE", "not-needed", "u4"),
+        row("MA", "DP/MA", "MODIFICATION ADVICE", "optional", null),
+        row("PO", "PO copy", "PURCHASE ORDER", "optional", "u6", { status: "skipped", note: "the ECM file is not a PDF" })
       ]
     };
     const system = { fileName: "4800000001.pdf", description: "RNOTE / CRN - SYSTEM UPLOAD" };
-    const state = (documentsOnBill, docs = documents) => ({ step: "done", documents: docs, bill: { receipt, billRegNo: "3900001", documentsOnBill, forgottenBills: [] } });
+    const state = (documentsOnBill, docs = documents, existing = null) => ({ step: "done", documents: docs, bill: { receipt, billRegNo: "3900001", dispatchNo: "4000001", documentsOnBill, existing, forgottenBills: [] } });
 
-    // the invoice was uploaded from DocLink: it is not asked for again
+    // the invoice is on the bill (DocLink uploaded it): it is not asked for again
     const steps = finishSteps(state([system, { fileName: "1331000901_INVOICE.pdf", description: "invoice" }]));
     const text = steps.join("\n");
     assert(steps[0].startsWith("In IREPS open PO Search > Receipt Note (R-NOTE) for PO 11260000100001 and click bill 3900001"), steps[0]);
     assert(steps.includes("Already on the bill, so don't attach it again: invoice."), text);
-    const attach = steps.find((t) => t.startsWith("Attach the files DocLink saved in Downloads/DocLink/IREPS/BillUpload/1331000901/")) || "";
-    const listed = /not on the bill yet: (.*)\. For each one/.exec(attach);
-    eq(listed && listed[1], "GC/WC; PO copy (if applicable)", "neither the uploaded invoice nor the IC this inspection does not need");
-    const own = steps.find((t) => t.startsWith("Attach your own copy of what DocLink could not get from ECM")) || "";
-    assert(own.endsWith(': E-Declaration, not in ECM, description "E INVOICING DECLARATION".'), `the description to type is given, the list shows none for it: ${text}`);
-    assert(!/DP\/MA|SYSTEM UPLOAD/.test(text), "an optional document ECM lacks and IREPS's own receipt upload are not listed");
+    eq(
+      steps.find((t) => t.startsWith("Not on the bill yet: ")),
+      "Not on the bill yet: GC/WC. Upload it with Sign & upload to IREPS above, or attach it in IREPS yourself with the description shown above.",
+      "neither the uploaded invoice, nor the IC this inspection does not need, nor the PO copy whose ECM file IREPS cannot take"
+    );
+    eq(
+      steps.find((t) => t.startsWith("Attach your own copy")),
+      'Attach your own copy of what DocLink cannot take from ECM (type the description, click Select File, pick the file and sign it with your DSC): E-Declaration, description "E INVOICING DECLARATION"; PO copy (if applicable), description "PURCHASE ORDER".',
+      "a needed document ECM lacks, and one whose ECM file was skipped, with the description to type"
+    );
+    assert(!/DP\/MA|SYSTEM UPLOAD|Downloads/.test(text), "an optional document ECM lacks, IREPS's own receipt upload and local files are not mentioned");
     eq(steps.slice(-2).join(" | "), "Click Generate Preview and check every value against the invoice. | Click Sign & Submit Bill, select your DSC and enter the PIN.");
 
-    // everything DocLink found is on the bill: nothing left to attach
+    // everything is on the bill: by IREPS's list, or by DocLink's record when the browser was closed since
     const onBill = ["INVOICE", "GUARANTEE WARRANTY CERTIFICATE", "E INVOICING DECLARATION", "PURCHASE ORDER"].map((description) => ({ fileName: "x.pdf", description }));
     const allDone = finishSteps(state([system, ...onBill]));
     assert(allDone.includes("Every document DocLink found in ECM is on the bill already."), allDone.join("\n"));
-    assert(!allDone.some((t) => /^Attach (the files|your own copy)/.test(t)), allDone.join("\n"));
+    assert(!allDone.some((t) => /^(Not on the bill yet|Attach your own copy)/.test(t)), allDone.join("\n"));
+    const recorded = finishSteps(state(null, documents, { status: "item-saved", documents: onBill.map((d) => ({ ...d, at: "2026-12-09T10:00:00.000Z" })) }));
+    assert(recorded.includes("Every document DocLink found in ECM is on the bill already."), recorded.join("\n"));
 
-    // documents not fetched from ECM: one general step
-    const unknown = finishSteps(state([system], null));
-    assert(unknown.some((t) => t.startsWith("Attach each document the bill needs")), unknown.join("\n"));
+    // ECM could not be read, or the list is another bill's: one general step
+    const unread = finishSteps(state([system], { billRegNo: "3900001", rows: null, problem: "ECM not available" }));
+    assert(unread.some((t) => t.startsWith("Attach each document the bill needs: type its description")), unread.join("\n"));
+    const other = finishSteps(state([system], { ...documents, billRegNo: "3899999" }));
+    assert(other.some((t) => t.startsWith("Attach each document the bill needs")), other.join("\n"));
   });
 
   await test("bill tab transport (L14): the IREPS-tab script is injected once per tab, and again only after the page lost it", async () => {
@@ -1206,6 +1213,94 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
     eq(signed, 2);
   });
 
+  await test("bill upload (step 5): the ticked ECM documents go straight to the signer and onto the bill, one after the other; nothing is saved locally", async () => {
+    const store = createBillStore(memoryStorageArea());
+    const receipt = receiptNS();
+    await store.put(receipt.key, { status: "item-saved", billRegNo: "3744921", dispatchNo: "3894570", invoiceNo: "1061000262", poNumber: receipt.poNo, poSr: "001", roNo: receipt.roNo });
+    const system = { fileName: "35294-26-66158.pdf", path: "ireps/x.pdf", description: "RNOTE / CRN - SYSTEM UPLOAD", uploadedAt: "15/09/2026 16:39", uploadedBy: "USER", id: "1" };
+    const context = { receipt, invoice: { invoiceNumber: "1061000262" }, billRegNo: "3744921", dispatchNo: "3894570", documentsOnBill: [system], existing: await store.get(receipt.key) };
+    const bill = { billRegNo: "3744921", dispatchNo: "3894570", vendorCode: ":833", thumbprint: THUMB, spmBillRegNo: "null" };
+    const pdf = (text) => new TextEncoder().encode(`%PDF-1.4\n${text}\n%%EOF\n`);
+    const files = { "uid-INVOICE": pdf("invoice"), "uid-GCWC": new TextEncoder().encode("<html>login</html>"), "uid-WTC": pdf("wtc"), "uid-PO": new Uint8Array(MAX_DOCUMENT_BYTES).fill(37) };
+    const row = (code, uid) => {
+      const d = BILL_DOCUMENTS.find((x) => x.code === code);
+      return { kind: d.kind, code, label: d.label, fileDesc: d.fileDesc, need: "required", uid };
+    };
+    const onBill = [system];
+    const events = [];
+    const signed = [];
+    const registered = [];
+    const deps = {
+      store,
+      today: new Date(2026, 8, 15),
+      fetchBillDocument: async (uid, ...rest) => (eq(rest.length, 0, "the ECM read gets no IREPS transport"), { bytes: files[uid] }),
+      signPdf: async (frames) => (signed.push(frames.join("")), signerReply()),
+      saveFile: async (form) => `<html><body>OK~${form.relativeDir}/${form.pdfName}~${form.pdfContent.length}</body></html>`,
+      fetch: async (url, init) => {
+        const body = new URLSearchParams(init.body);
+        registered.push(`${body.get("fileName")}|${body.get("fileDesc")}`);
+        onBill.push({ fileName: body.get("fileName"), path: body.get("filePath"), description: body.get("fileDesc"), uploadedAt: "15/09/2026 16:42", uploadedBy: "USER", id: String(onBill.length + 1) });
+        return new Response(`OK#${onBill.length}<>${onBill.map((d) => [d.fileName, d.path, d.description, d.uploadedAt, d.uploadedBy, d.id].join("#")).join("<>")}<>`, { status: 200 });
+      },
+      onProgress: (e) => events.push(`${e.phase}:${e.document.code}:${e.index + 1}/${e.total}`)
+    };
+    const documents = [row("INVOICE", "uid-INVOICE"), row("GCWC", "uid-GCWC"), row("WTC", "uid-WTC"), row("PO", "uid-PO")];
+    const out = await signAndUploadDocuments(context, { bill, documents }, deps);
+    eq(out.results.map((r) => `${r.code}:${r.status}`).join(), "INVOICE:uploaded,GCWC:skipped,WTC:uploaded,PO:skipped", "a file IREPS cannot take does not stop the others");
+    eq(out.results[1].note, "the ECM file is not a PDF");
+    eq(out.results[3].note, "the ECM file is 8.0 MB; IREPS takes PDFs below 8 MB");
+    eq(registered.join(), "1061000262_INVOICE.pdf|INVOICE,1061000262_WTC.pdf|WORK TEST CERTIFICATE", "registered with the IREPS description of its type");
+    eq(signed.length, 2, "the signer opens once for each document IREPS can take, and never for the others");
+    assert(signed[0].startsWith(`action=pdfsign\ntbs=${bytesToBase64(files["uid-INVOICE"])}\nsignaction=2`), "the ECM file itself goes to the signer");
+    eq(events.join(), "ecm:INVOICE:1/4,sign:INVOICE:1/4,done:INVOICE:1/4,ecm:GCWC:2/4,done:GCWC:2/4,ecm:WTC:3/4,sign:WTC:3/4,done:WTC:3/4,ecm:PO:4/4,done:PO:4/4");
+    const entry = await store.get(receipt.key);
+    eq(entry.documents.map((d) => `${d.fileName}|${d.description}`).join(), "1061000262_INVOICE.pdf|INVOICE,1061000262_WTC.pdf|WORK TEST CERTIFICATE", "DocLink's record of what it added");
+    eq(entry.unknown, null);
+    eq(out.context.documentsOnBill.length, 3, "IREPS's list after the last upload");
+    eq(out.context.existing.documents.length, 2);
+
+    // a second run never sends a document that is on the bill already
+    const again = await signAndUploadDocuments(out.context, { bill, documents: [row("INVOICE", "uid-INVOICE")] }, deps);
+    eq(again.results[0].status, "skipped");
+    eq(again.results[0].note, 'a document "INVOICE" is on bill 3744921 already');
+    eq(registered.length, 2, "nothing registered again");
+    eq(signed.length, 2, "nothing signed again");
+  });
+
+  await test("bill upload (step 5): a signer that cannot be reached stops the run at that document; the ones before it stay on the bill", async () => {
+    const store = createBillStore(memoryStorageArea());
+    const receipt = receiptNS();
+    await store.put(receipt.key, { status: "item-saved", billRegNo: "3744921", dispatchNo: "3894570", invoiceNo: "1061000262", poNumber: receipt.poNo, poSr: "001", roNo: receipt.roNo });
+    const context = { receipt, invoice: { invoiceNumber: "1061000262" }, billRegNo: "3744921", dispatchNo: "3894570", documentsOnBill: [], existing: await store.get(receipt.key) };
+    const bill = { billRegNo: "3744921", dispatchNo: "3894570", vendorCode: ":833", thumbprint: THUMB, spmBillRegNo: "null" };
+    const row = (code) => {
+      const d = BILL_DOCUMENTS.find((x) => x.code === code);
+      return { kind: d.kind, code, label: d.label, fileDesc: d.fileDesc, need: "required", uid: `uid-${code}` };
+    };
+    let signs = 0;
+    const read = [];
+    const deps = {
+      store,
+      today: new Date(2026, 8, 15),
+      fetchBillDocument: async (uid) => (read.push(uid), { bytes: new TextEncoder().encode("%PDF-1.4\nx\n%%EOF\n") }),
+      signPdf: async () => {
+        if (++signs === 2) throw new IrepsError(BILL_ERROR.SIGNER_UNAVAILABLE, "signer not reachable", { detail: "no answer from the signer within 5 minutes" });
+        return signerReply();
+      },
+      saveFile: async (form) => `<html><body>OK~${form.relativeDir}/${form.pdfName}~10</body></html>`,
+      fetch: async () => new Response("OK#1<>1061000262_INVOICE.pdf#ireps/x.pdf#INVOICE#15/09/2026 16:42#USER#2<>", { status: 200 })
+    };
+    const error = await failureOf(signAndUploadDocuments(context, { bill, documents: [row("INVOICE"), row("GCWC"), row("WTC")] }, deps));
+    eq(error && error.code, BILL_ERROR.SIGNER_UNAVAILABLE);
+    eq(error.results.map((r) => `${r.code}:${r.status}`).join(), "INVOICE:uploaded,GCWC:failed");
+    eq(error.results[1].note, "no answer from the signer within 5 minutes");
+    eq(read.join(), "uid-INVOICE,uid-GCWC", "the documents after it are not even read from ECM");
+    eq(error.context.documentsOnBill.length, 1, "the error carries the bill as it is now");
+    const entry = await store.get(receipt.key);
+    eq(entry.documents.length, 1);
+    eq(entry.unknown, null, "nothing was sent for the document that was not signed");
+  });
+
   await test("bill upload flow (3.1): a write is recorded before it leaves, so one cut off with the service worker still stops a second one", async () => {
     const page = await billPage(fixture);
     const store = createBillStore(memoryStorageArea());
@@ -1297,9 +1392,11 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
     };
     console.warn = (...args) => (warnings.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")), realWarn(...args));
     try {
-      await session.set({ [SESSION_KEYS.BILL_UPLOAD_STATE]: { step: "receipts", busy: false, message: "", poNo: "40265077101806", receipts: [receiptNS()], warnings: [], receiptKey: null, invoiceMode: "manual", invoice: null, context: null, documents: null, docUpload: null, error: null } });
+      await session.set({ [SESSION_KEYS.BILL_UPLOAD_STATE]: { step: "receipts", busy: false, message: "", poNo: "40265077101806", receipts: [receiptNS()], warnings: [], receiptKey: null, invoiceMode: "manual", invoice: null, context: null, documents: null, error: null } });
       const updates = [];
-      const job = createBillUploadJob({ broadcast: (type, payload) => updates.push(payload.state), parseSearchPo: async () => ({ records: [] }) });
+      const lookups = [];
+      const ecm = { findBillDocuments: async (key) => (lookups.push(key), BILL_DOCUMENTS.map((document) => ({ document, uid: document.code === "INVOICE" ? "uid-INVOICE" : null, others: 0 }))) };
+      const job = createBillUploadJob({ broadcast: (type, payload) => updates.push(payload.state), parseSearchPo: async () => ({ records: [] }), ecm });
       const step = async (type, msg) => {
         const seen = updates.length;
         const started = await job[type]({ ...msg, panelTabId: TAB });
@@ -1334,10 +1431,16 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
       assert(!freed.bill.header.checks.some((c) => /answer did not arrive/.test(c.text)), "the stop is gone");
 
       lose = false;
+      eq(lookups.length, 0, "no ECM document lookup before the item is saved");
       const done = await step(MESSAGE_TYPES.BILL_UPLOAD_CREATE, { confirmed: true, acknowledged: true });
       eq(done.step, "done", JSON.stringify(done.error));
       eq(done.bill.billRegNo, "3744921");
       eq(headerSent, 2);
+      // step 5 needs no click: the bill's documents are looked up in ECM once the item is saved
+      eq(JSON.stringify(lookups), JSON.stringify([{ invoiceNumber: "1061000262", poNumber: "40265077101806" }]));
+      eq(done.documents.billRegNo, "3744921");
+      eq(done.documents.rows.filter((r) => r.uid).map((r) => r.code).join(), "INVOICE");
+      assert(updates.some((u) => u.busy && u.step === "done" && u.running === "documents" && u.message === "Finding the bill's documents in ECM..."), "the bill shows as created while ECM is read");
 
       // a worker restart in the middle of a step: the text names the step and what to check (3.13a)
       const restarted = (running, context) => {
@@ -1358,6 +1461,96 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
     } finally {
       globalThis.chrome = realChrome;
       console.warn = realWarn;
+    }
+  });
+
+  await test("bill upload job (step 5): Sign & upload sends the ticked ECM documents through the IREPS tab, shows each one's progress and outcome, and refuses what it cannot send", async () => {
+    const realChrome = globalThis.chrome;
+    const page = (await billPage(fixture)) + `<input type="hidden" name="certThumbprint" value="${THUMB.toLowerCase()}">`;
+    const onBill = [{ fileName: "35294-26-66158.pdf", path: "ireps/x.pdf", description: "RNOTE / CRN - SYSTEM UPLOAD" }];
+    const ireps = fakeBillIreps(page, {
+      override: (path, body) => {
+        if (!path.endsWith("uploadBillDocuments.do")) return null;
+        const form = new URLSearchParams(body);
+        onBill.push({ fileName: form.get("fileName"), path: form.get("filePath"), description: form.get("fileDesc") });
+        return `OK#${onBill.length}<>${onBill.map((d, i) => [d.fileName, d.path, d.description, "15/09/2026 16:42", "USER", String(i + 1)].join("#")).join("<>")}<>`;
+      }
+    });
+    const session = memoryStorageArea();
+    const local = memoryStorageArea();
+    const TAB = 9702;
+    const tabMessages = [];
+    globalThis.chrome = {
+      storage: { session, local },
+      runtime: { getPlatformInfo: async () => ({}) },
+      scripting: { executeScript: async () => [{ result: null }] },
+      tabs: {
+        get: async (tabId) => ({ id: tabId, url: new URL("/epsn/ct/fetchPODetails.do", IREPS_CONFIG.baseUrl).href }),
+        sendMessage: async (tabId, message) => {
+          tabMessages.push(message.type);
+          if (message.type === "DOCLINK_TAB_SIGN_PDF") return { ok: true, reply: signerReply() };
+          if (message.type === "DOCLINK_TAB_SAVE_FILE") return { ok: true, status: 200, text: `<html><body>OK~${message.relativeDir}/${message.pdfName}~10</body></html>` };
+          if (message.type !== "DOCLINK_TAB_FETCH") return undefined;
+          const response = await ireps.fetchImpl(message.url, { method: message.method, headers: message.headers, body: message.body });
+          return { ok: true, status: response.status, statusText: "OK", url: message.url, redirected: false, contentType: "text/html", text: await response.text() };
+        }
+      }
+    };
+    try {
+      await session.set({ [SESSION_KEYS.BILL_UPLOAD_STATE]: { step: "receipts", busy: false, message: "", poNo: "40265077101806", receipts: [receiptNS()], warnings: [], receiptKey: null, invoiceMode: "manual", invoice: null, context: null, documents: null, error: null } });
+      const updates = [];
+      const read = [];
+      let lookups = 0;
+      const inEcm = ["INVOICE", "WTC", "PO"];
+      const ecm = {
+        findBillDocuments: async () => (lookups++, BILL_DOCUMENTS.map((document) => ({ document, uid: inEcm.includes(document.code) ? `uid-${document.code}` : null, others: 0 }))),
+        fetchBillDocument: async (uid) => (read.push(uid), { bytes: new TextEncoder().encode(`%PDF-1.4\n${uid}\n%%EOF\n`) })
+      };
+      const job = createBillUploadJob({ broadcast: (type, payload) => updates.push(payload.state), parseSearchPo: async () => ({ records: [] }), ecm });
+      const step = async (type, msg) => {
+        const seen = updates.length;
+        const started = await job[type]({ ...msg, panelTabId: TAB });
+        eq(started.started, true, `${type} started: ${JSON.stringify(started.error)}`);
+        await until(() => updates.length >= seen + 2 && !updates[updates.length - 1].busy, type, 2000);
+        return updates[updates.length - 1];
+      };
+      const kindOf = (code) => BILL_DOCUMENTS.find((d) => d.code === code).kind;
+      eq((await job[MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD]({ kinds: [kindOf("INVOICE")], panelTabId: TAB })).started, false, "no bill yet");
+
+      const typed = { invoiceNumber: "1061000262", invoiceDate: "2026-08-08", amount: "485776.5", quantity: "15", hsn: "85452000", division: "WABRTK", supplyPlace: "Guwahati" };
+      await step(MESSAGE_TYPES.BILL_UPLOAD_PREPARE, { receiptKey: receiptNS().key, invoiceMode: "manual", manualInvoice: typed, overrides: { stateOfSupply: "18" } });
+      eq(lookups, 0, "a new bill: nothing to look up yet");
+      const done = await step(MESSAGE_TYPES.BILL_UPLOAD_CREATE, { confirmed: true, acknowledged: true });
+      eq(done.step, "done", JSON.stringify(done.error));
+      eq(lookups, 1);
+      eq(done.documents.rows.filter((r) => r.uid).map((r) => r.code).join(), "INVOICE,WTC,PO");
+
+      const refused = await job[MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD]({ kinds: [kindOf("GCWC"), "made-up"], panelTabId: TAB });
+      eq(refused.started, false);
+      eq(refused.error.code, "BILL_DOC_INVALID", "only documents found in ECM are sent");
+
+      const uploaded = await step(MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD, { kinds: [kindOf("WTC"), kindOf("INVOICE")] });
+      eq(uploaded.step, "done");
+      eq(uploaded.error, null);
+      eq(read.join(), "uid-INVOICE,uid-WTC", "in the list's order, straight from ECM");
+      eq(tabMessages.filter((t) => t === "DOCLINK_TAB_SIGN_PDF").length, 2, "the signer opens once per document");
+      eq(onBill.slice(1).map((d) => `${d.fileName}|${d.description}`).join(), "1061000262_INVOICE.pdf|INVOICE,1061000262_WTC.pdf|WORK TEST CERTIFICATE");
+      const results = Object.fromEntries(uploaded.documents.rows.filter((r) => r.result).map((r) => [r.code, r.result.status]));
+      eq(JSON.stringify(results), JSON.stringify({ INVOICE: "uploaded", WTC: "uploaded" }));
+      eq(uploaded.bill.documentsOnBill.length, 3, "IREPS's list after the last upload");
+      eq(uploaded.bill.existing.documents.length, 2, "DocLink's record of what it added");
+      const messages = updates.filter((u) => u.busy && u.running === "sign-upload").map((u) => u.message);
+      assert(messages.includes("Document 1 of 2: reading Invoice from ECM..."), messages.join("\n"));
+      assert(messages.some((m) => m.startsWith("Document 2 of 2: sign WTC (Work Test Certificate) in the IREPS signer window (select your DSC, enter the PIN)")), messages.join("\n"));
+      assert(updates.some((u) => u.busy && u.running === "sign-upload" && u.documents.rows.some((r) => r.code === "INVOICE" && r.result && r.result.status === "uploaded")), "each outcome shows while the next one is signed");
+
+      // ECM again (a document added there since): read-only, the bill stays as it is
+      const again = await step(MESSAGE_TYPES.BILL_UPLOAD_FIND_DOCUMENTS, {});
+      eq(lookups, 2);
+      eq(again.step, "done");
+      eq(again.bill.documentsOnBill.length, 3);
+    } finally {
+      globalThis.chrome = realChrome;
     }
   });
 
@@ -1536,7 +1729,7 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
       initBillUpload(ctx);
       const rA = receiptNS();
       const rB = { ...receiptFromCrn({ ...CRN_RECEIPT_RECORD, crnNo: "35294-26-66159" }) };
-      const base = { step: "receipts", busy: false, message: "", poNo: rA.poNo, receipts: [rA, rB], warnings: [], receiptKey: null, invoiceMode: "manual", invoice: null, bill: null, documents: null, docUpload: null, documentTypes: [], error: null };
+      const base = { step: "receipts", busy: false, running: null, message: "", poNo: rA.poNo, receipts: [rA, rB], warnings: [], receiptKey: null, invoiceMode: "manual", invoice: null, bill: null, documents: null, error: null };
       show(base);
       const radio = (key) => Array.from(view.querySelectorAll('input[name="bill-receipt"]')).find((r) => r.value === key);
       const choose = (key) => {
@@ -1589,6 +1782,66 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
       type("bill-inv-number", "1061000262");
       show({ ...reviewState, step: "done", bill: { ...reviewState.bill, billRegNo: "3744921", dispatchNo: "3894570", existing: { billRegNo: "3744921", status: "item-saved", unknown: null } } });
       eq($("bill-inv-number").value, "", "emptied after the bill was created");
+
+      // step 5 is Sign & upload: no "Get documents from ECM", no folder, no PDF to pick or description to type
+      for (const gone of ["btn-bill-docs", "btn-bill-docs-folder", "bill-upload-doc", "bill-upload-doc-file", "bill-upload-doc-type", "bill-upload-doc-desc"]) eq($(gone), null, `${gone} is gone`);
+      eq(view.querySelectorAll('input[type="file"]').length, 1, "the only file to pick is the invoice JSON of step 2");
+      eq(view.querySelector("#bill-step-docs .section-heading").textContent, "5. Sign & upload to IREPS");
+      const docRow = (code, uid, need = "required", result = null) => {
+        const d = BILL_DOCUMENTS.find((x) => x.code === code);
+        return { kind: d.kind, code, label: d.label, fileDesc: d.fileDesc, need, uid, filename: null, others: 0, result };
+      };
+      const system = { fileName: "35294-26-66158.pdf", description: "RNOTE / CRN - SYSTEM UPLOAD", uploadedAt: "15/09/2026 16:39", uploadedBy: "USER" };
+      const doneBill = { ...reviewState.bill, billRegNo: "3744921", dispatchNo: "3894570", existing: { billRegNo: "3744921", status: "item-saved", unknown: null }, documentsOnBill: [system] };
+      const rows = [docRow("INVOICE", "u1"), docRow("GCWC", "u2"), docRow("EDECL", null), docRow("IC", "u4", "not-needed"), docRow("MA", null, "optional")];
+      const found = { billRegNo: "3744921", rows, problem: null, at: "2026-12-09T10:00:00.000Z" };
+      show({ ...reviewState, step: "done", bill: doneBill, documents: found });
+      eq($("bill-step-docs").hidden, false);
+      const boxes = () => Array.from($("bill-docs").querySelectorAll("input[type=checkbox]"));
+      const ticks = () => boxes().map((b) => `${b.checked ? "x" : "-"}${b.disabled ? "d" : ""}`).join();
+      eq(ticks(), "x,x,-d,-,-d", "found in ECM: ticked, but the IC this inspection does not need; not in ECM: no tick");
+      assert(/E-Declaration - not in ECM/.test($("bill-docs").textContent) && /Attach it in IREPS yourself/.test($("bill-docs").textContent), $("bill-docs").textContent);
+      eq($("btn-bill-sign-upload").disabled, false);
+      eq($("btn-bill-docs-again").hidden, false, "a needed document is not in ECM: Look in ECM again");
+      assert(/each of the 2 ticked documents/.test($("bill-sign-hint").textContent), $("bill-sign-hint").textContent);
+      const setTick = (i, on) => {
+        boxes()[i].checked = on;
+        boxes()[i].dispatchEvent(new Event("change"));
+      };
+      setTick(1, false);
+      setTick(3, true);
+      $("btn-bill-sign-upload").click();
+      await until(() => sent.some((m) => m.type === MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD), "Sign & upload");
+      eq(sent.find((m) => m.type === MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD).payload.kinds.join(), "generatedMerge,inspectionCertificate", "the ticked ones, in the list's order");
+
+      // while it runs, nothing can be ticked; afterwards the invoice is on the bill and the other ticks stay the user's
+      show({ ...reviewState, step: "done", busy: true, running: "sign-upload", message: "Document 1 of 2: sign Invoice in the IREPS signer window", bill: doneBill, documents: found });
+      eq(boxes().every((b) => b.disabled), true);
+      eq($("btn-bill-sign-upload").disabled, true);
+      eq($("btn-bill-sign-upload").classList.contains("is-busy"), true);
+      eq($("bill-sign-hint").hidden, true, "the progress line says which document the signer waits for");
+      eq($("bill-next").hidden, true, "Finish in IREPS waits for the run's end, so the progress line follows step 5");
+      eq($("bill-on-ireps").hidden, true, "IREPS's list of the bill arrives with the run's end");
+      // a document uploaded in this run shows as on the bill at once, before IREPS's new list arrives with the run's end
+      const midRun = { ...found, rows: rows.map((r) => (r.code === "INVOICE" ? { ...r, result: { status: "uploaded" } } : r)) };
+      show({ ...reviewState, step: "done", busy: true, running: "sign-upload", message: "Document 2 of 2: sign IC (Inspection Certificate) in the IREPS signer window", bill: doneBill, documents: midRun });
+      assert(/Invoice - on the bill/.test($("bill-docs").textContent), $("bill-docs").textContent);
+      const invoiceOnBill = { fileName: "1061000262_INVOICE.pdf", description: "INVOICE", uploadedAt: "09/12/2026 10:05", uploadedBy: "USER" };
+      const after = { ...found, rows: rows.map((r) => (r.code === "INVOICE" ? { ...r, result: { status: "uploaded" } } : r)) };
+      show({ ...reviewState, step: "done", bill: { ...doneBill, documentsOnBill: [system, invoiceOnBill] }, documents: after });
+      assert(/Invoice - on the bill/.test($("bill-docs").textContent), $("bill-docs").textContent);
+      eq(ticks(), "-d,-,-d,x,-d");
+      eq($("bill-on-ireps").children.length, 2, "what IREPS lists on the bill");
+      eq($("bill-next").hidden, false, "Finish in IREPS is back once the run ended");
+      eq($("bill-sign-hint").hidden, false);
+
+      // ECM could not be read: the reason, and Look in ECM again instead of Sign & upload
+      show({ ...reviewState, step: "done", bill: doneBill, documents: { billRegNo: "3744921", rows: null, problem: "DocLink could not read the ECM (timeout).", at: "2026-12-09T10:00:00.000Z" } });
+      assert(/could not read the bill's documents from ECM: DocLink could not read the ECM \(timeout\)\./.test($("bill-docs-hint").textContent), $("bill-docs-hint").textContent);
+      eq($("btn-bill-docs-again").hidden, false);
+      eq($("btn-bill-sign-upload").hidden, true);
+      $("btn-bill-docs-again").click();
+      await until(() => sent.some((m) => m.type === MESSAGE_TYPES.BILL_UPLOAD_FIND_DOCUMENTS), "Look in ECM again");
     } finally {
       view.remove();
       opener.remove();

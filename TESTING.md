@@ -334,10 +334,23 @@ Remove it again afterwards: IC / PO / MA "Save to ECM" needs the real ECM.
    "Draft bill 3900001 created in IREPS", dispatch no. 4900001, item values
    688692.00 + 123964.56 = 812656.56, IGST 18 %, inspection agency TPI.
    The mock terminal shows `draft bill 3900001 created` and `item saved`.
-6. **Get documents from ECM**. Expected: Invoice, GC/WC, Modvat, WTC, IC and
-   PO copy saved to `Downloads/DocLink/IREPS/BillUpload/1331000901/`, each
-   with the description to type; E-Declaration "not in ECM (if applicable)".
-   *Finish in IREPS* lists the remaining manual steps.
+6. Step **5. Sign & upload to IREPS** appears by itself once the item is
+   saved. There is no **Get documents from ECM** button, no file to pick and
+   no description to type. Expected:
+   - mock terminal: `[mock-ecm] NXQL 1331000901: ...` and
+     `[mock-ecm] NXQL 11260000100001: ...`; nothing new in `Downloads`;
+   - Invoice, GC/WC, Modvat, WTC, IC and PO copy "in ECM" and ticked, each
+     with "Description in IREPS: ..."; E-Declaration and DP/MA "not in ECM",
+     without a tick;
+   - under the button: "The IREPS signer opens for each of the 6 ticked
+     documents: select your DSC and enter the PIN each time. ...".
+
+   **Sign & upload to IREPS** on the mock stops at the Invoice with "The IREPS
+   bill page did not show your registered DSC (certThumbprint)", and nothing
+   is registered: the mock's bill page has no DSC and the mock has no signer.
+   Signing needs live IREPS with the IREPS signer running;
+   `bill-flow-check.mjs` signs with a simulated signer. *Finish in IREPS* lists
+   the remaining manual steps, with the documents not on the bill yet.
 7. **Start over**, search the same PO again: R-Note 4800000001 is now greyed
    out with "IREPS already shows bill 3900001". To test it again, follow *Start
    again* on the test hub: **Delete all mock bills** alone is not enough, because

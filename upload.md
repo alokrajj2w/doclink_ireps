@@ -58,7 +58,7 @@ returned bills (about 75 returned bills a month, Downloads sheet).
 | 6. Select PO Sr | **Yes** |
 | 7. Billing details | **Yes.** HSN and the claim value come from ECM; everything else comes from IREPS or is calculated. |
 | 8. R-Note / CRN auto-attached | **Yes**, IREPS does it |
-| 9. Upload supporting documents | **Partly.** DocLink can fetch the files from ECM (`GetAttachmentFromInvoice`) and prepare them. Each file must still be picked and signed in the IREPS signing app (manual). |
+| 9. Upload supporting documents | **Yes, signed by the user.** DocLink takes each file from ECM and uploads it to the bill; the user signs each one in the IREPS signing app (DSC + PIN). Nothing is picked or saved locally (section 11). |
 | 10. Generate preview | Yes (read-only) |
 | 11-13. Sign & submit | **Manual** (decision: signing stays manual) |
 
@@ -850,7 +850,7 @@ Started by hand from the side panel, **Upload Bill to IREPS**. Code in
 | Pre-check | Before anything is written: receipt quantity and item value (`populateRODetails`) against the invoice; `duplicate` / `multi` stop with what IREPS means, also at the item (review 3.13) |
 | 5. Header save | Only after the user confirms, with no error and warnings read; refused when another receipt's DocLink bill has the invoice; the write is recorded per receipt before it is sent and the bill reg no. as soon as IREPS answers; a lost answer (tab reloaded / closed / left, network, 120 s deadline, HTTP 5xx, unreadable answer) stops the receipt until the user confirms they checked Bills for Pay (same for the item and each document registration) |
 | 7. Item | Amounts computed exactly as the bill page does (review 3.9); claim = computed total when it matches the invoice within 1 rupee; stops on charges / PVC / part bills; saved with the captured field order (the test reproduces the non-stock capture's `saveBillDetails.do` body byte for byte); railway GSTIN: the consignee's when of the state of supply, else IREPS's railway GSTIN of the state of supply when exactly one fits (the only one, or the consignee's PAN; the stock capture saved 29AAAGM0289C1ZF for consignee 37AAAGM0289C1ZI), as a warning; else the item stops |
-| 9. Documents | Fetched from ECM with the sheet's per-type queries (narrowed to the invoice number, or the PO number for IC / MA / PO copy), newest per type, PDF and < 8 MB checked, saved locally with the description to type. Each document is attached by DocLink after the user signs it in the IREPS signer (step 9); preview and the final Sign & Submit stay manual |
+| 9. Documents | Found in ECM once the item is saved, with the sheet's per-type queries (narrowed to the invoice number, or the PO number for IC / MA / PO copy), newest per type; listed with their fixed IREPS description, ticked unless the inspection does not need them. **Sign & upload to IREPS** takes the ticked ones straight from ECM (PDF and < 8 MB checked, nothing saved locally) and attaches each after the user signs it in the IREPS signer (step 9). Since 1.8.4, as the client asked; up to 1.8.3 the files were saved locally and uploaded one at a time with a file picker and a typed description. Preview and the final Sign & Submit stay manual |
 
 Choices made where the study left options:
 

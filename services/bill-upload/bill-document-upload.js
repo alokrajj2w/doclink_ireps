@@ -1,7 +1,7 @@
 /**
  * Upload one supporting document to a draft bill in IREPS (upload.md, step 9), the way the
- * bill page does it for "Upload Document", but with the PDF handed over by DocLink instead of
- * picked in the signer's Browse window:
+ * bill page does it for "Upload Document", but with the PDF handed over by DocLink (taken from
+ * ECM: bill-upload-service.js signAndUploadDocuments) instead of picked in the signer's Browse window:
  *
  *   1. sign     wss://127.0.0.1:2175 (eMudhra IREPS signer)  action=pdfsign tbs=<base64 PDF> signaction=2
  *               -> the user selects the DSC and enters the PIN in the signer's own window
@@ -125,13 +125,22 @@ export function billDocumentsDir({ billRegNo, dispatchNo }, today = new Date()) 
   return `ireps/upload/billDocuments/${mm}${today.getFullYear()}/${billRegNo}/${dispatchNo}`;
 }
 
-const isPdf = (bytes) => bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d; // %PDF-
+/** Does the file start as a PDF ("%PDF-")? The check uploadBillDocument makes before signing. */
+export const isPdf = (bytes) => bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d; // %PDF-
 
 function base64ToBytes(b64) {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+/** A file's bytes as base64, for the signer: built in pieces, as a PDF of several MB is too long for one String.fromCharCode call. */
+export function bytesToBase64(bytes) {
+  const PIECE = 0x8000;
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += PIECE) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + PIECE));
+  return btoa(bin);
 }
 
 /**

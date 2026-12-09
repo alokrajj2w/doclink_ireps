@@ -14,14 +14,21 @@
  * must report that IREPS may have saved it, refuse a second Create without sending anything, and
  * the mock must hold exactly one draft. The mock is reset before the receipts above run.
  *
- * Not covered here, because they need a browser: the R-NOTE / CRN search parsers, the side panel
- * and sending from the IREPS tab. TESTING.md C9 covers those by hand.
+ * Then step 5 for every bill whose item was saved: the bill's documents in the mock's ECM
+ * (listBillDocuments) and the ones the panel ticks by default, signed and uploaded straight from
+ * ECM (signAndUploadDocuments). The mock has no signer, so this script answers for it with the
+ * unsigned PDF; save.php gets the multipart form the IREPS tab sends (background/bill-tab-request.js).
+ * Every document must end up on the mock's bill, with its IREPS description.
+ *
+ * Not covered here, because they need a browser: the R-NOTE / CRN search parsers, the side panel,
+ * sending from the IREPS tab and the real signer. TESTING.md C9 covers those by hand.
  */
 
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { invoiceForReceipt, prepareBill, createDraftBill, receiptKey } from "../../services/bill-upload/bill-upload-service.js";
+import { invoiceForReceipt, prepareBill, createDraftBill, receiptKey, listBillDocuments, signAndUploadDocuments } from "../../services/bill-upload/bill-upload-service.js";
+import { findBillDocuments } from "../../services/bill-upload/ecm-invoice.js";
 import { BILL_ERROR } from "../../services/bill-upload/bill-upload-api.js";
 import { createBillStore, memoryStorageArea } from "../../services/bill-upload/bill-upload-store.js";
 import { loadIrepsConfig } from "../../services/ireps-api.js";
@@ -85,7 +92,72 @@ async function runCase(c, cookie, invoices, store) {
     throw error;
   }
   const detail = result.outcome === "item-blocked" ? result.context.item.checks.filter((x) => x.level === "error").map((x) => x.text).join(" ") : "";
-  return { outcome: result.outcome, billRegNo: result.context.billRegNo, detail };
+  return { outcome: result.outcome, billRegNo: result.context.billRegNo, detail, context: result.context, deps };
+}
+
+/* ------------------------------------------------------------- step 5: documents */
+
+const MOCK_ECM_TOKEN = "mock-ecm-token";
+/** What the simulated signer answers with: the bill page's own value is not in the mock's page. */
+const MOCK_THUMBPRINT = "0000000000000000000000000000000000000000";
+
+/** The mock ECM's NXQL search, the way ecm-direct.js searchEcm answers (its entries). */
+async function mockSearchEcm(nxql) {
+  const response = await fetch(`${BASE}/nuxeo/api/v1/search/lang/NXQL/execute?query=${encodeURIComponent(nxql)}`, { headers: { Authorization: `Bearer ${MOCK_ECM_TOKEN}` } });
+  return (await response.json()).entries;
+}
+
+async function mockFetchBillDocument(uid) {
+  const response = await fetch(`${BASE}/nuxeo/api/v1/id/${encodeURIComponent(uid)}/@blob/file:content`, { headers: { Authorization: `Bearer ${MOCK_ECM_TOKEN}` } });
+  return { bytes: new Uint8Array(await response.arrayBuffer()) };
+}
+
+/** The signer's answer for the PDF it was handed. No DSC: the PDF comes back with a comment line instead of a signature. */
+function simulatedSigner(frames) {
+  const message = frames.join("").replace(/completed$/, "");
+  const tbs = (/(?:^|\n)tbs=([^\n]*)/.exec(message) || [])[1] || "";
+  const pdf = Buffer.from(tbs, "base64");
+  const signed = Buffer.concat([pdf, Buffer.from(`\n%DocLink bill-flow-check: simulated signature, no DSC ${"-".repeat(800)}\n`)]);
+  return `signature= ${signed.toString("base64")}\nCommon name=MOCK SIGNER\nThumbprint= ${MOCK_THUMBPRINT}\nKeyusage= x\nTotalPages= 1\nSignedByteLength= ${signed.length}\nOriginalByteLength= ${pdf.length}\nFileName=\ncompleted`;
+}
+
+/** save.php with the form the IREPS tab sends (background/bill-tab-request.js saveFile). */
+function mockSaveFile(cookie) {
+  return async ({ relativeDir, pdfName, pdfContent }) => {
+    const form = new FormData();
+    for (const [k, v] of [["app_name", "ireps"], ["request_from", ""], ["relative_dir", relativeDir], ["isBid", "N"], ["upfilename", "upFile"], ["savename", ""], ["docSize", ""], ["pdfContent", pdfContent], ["pdfName", pdfName]]) form.append(k, v);
+    form.append("upFile", new Blob([], { type: "application/octet-stream" }), "");
+    const response = await fetch(`${BASE}/cgi-bin/save.php`, { method: "POST", body: form, headers: { Cookie: cookie } });
+    return response.text();
+  };
+}
+
+/**
+ * Step 5 on a bill whose item was saved: the documents the panel ticks by default (in ECM and needed by
+ * this inspection, or if applicable) must all end up on the mock's bill. Returns the problems found.
+ */
+async function runDocuments(run, cookie, print) {
+  const problems = [];
+  const { context } = run;
+  const rows = await listBillDocuments({ invoice: context.invoice, receipt: context.receipt, inspectionAgency: context.item && context.item.inspectionAgency }, {
+    findBillDocuments: (key) => findBillDocuments(key, { searchEcm: mockSearchEcm })
+  });
+  const ticked = rows.filter((r) => r.uid && r.need !== "not-needed");
+  const bill = { billRegNo: context.billRegNo, dispatchNo: context.dispatchNo, vendorCode: context.form.literals.vendorCode, thumbprint: MOCK_THUMBPRINT, spmBillRegNo: context.form.literals.spmBillRegNo };
+  const out = await signAndUploadDocuments(context, { bill, documents: ticked }, {
+    ...run.deps,
+    signPdf: async (frames) => simulatedSigner(frames),
+    saveFile: mockSaveFile(cookie),
+    fetchBillDocument: mockFetchBillDocument
+  });
+  const notUploaded = out.results.filter((r) => r.status !== "uploaded");
+  for (const r of notUploaded) problems.push(`${r.code} was ${r.status}: ${r.note}`);
+  const onBill = (out.context.documentsOnBill || []).map((d) => d.description);
+  for (const d of ticked) if (!onBill.includes(d.fileDesc)) problems.push(`${d.label} ("${d.fileDesc}") is not on the mock's bill`);
+  if (!ticked.length) problems.push("the mock ECM gave no document for this bill");
+  print(`  Documents: ${out.results.length - notUploaded.length} of ${ticked.length} from ECM uploaded (${ticked.map((d) => d.code).join(", ") || "none"}); IREPS lists ${onBill.length} on the bill ${problems.length ? "(NOT as expected)" : "(as expected)"}`);
+  for (const p of problems) print(`  PROBLEM  ${p}`);
+  return problems;
 }
 
 /** Code of what a promise rejects with ("resolved" when it does not). */
@@ -182,6 +254,13 @@ async function main() {
       for (const x of lines.filter((l) => l.result === "fail")) {
         failures++;
         print(`  DIFFERENT  ${x.label} (${x.field}): received "${x.received}", expected "${x.expected}"`);
+      }
+      if (run.outcome !== "item-saved") continue;
+      try {
+        failures += (await runDocuments(run, cookie, print)).length;
+      } catch (error) {
+        failures++;
+        print(`  Documents: error ${(error && (error.detail || error.message)) || String(error)} (EXPECTED every document on the bill)`);
       }
     }
   } finally {

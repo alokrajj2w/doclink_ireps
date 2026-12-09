@@ -1834,7 +1834,7 @@ const IREPS_JOB_TYPES = new Set([
   MESSAGE_TYPES.BILL_UPLOAD_REVIEW,
   MESSAGE_TYPES.BILL_UPLOAD_CREATE,
   MESSAGE_TYPES.BILL_UPLOAD_SAVE_ITEM,
-  MESSAGE_TYPES.BILL_UPLOAD_ADD_DOCUMENT
+  MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD
 ]);
 
 /** The configured IREPS origin when host_permissions do not cover it (so nothing may be sent), else null. */
