@@ -9,8 +9,10 @@
  *   BILL_UPLOAD_REVIEW     { overrides }                     -> review        (re-checked)
  *   BILL_UPLOAD_CREATE     { confirmed, acknowledged }       -> done | item-review | item-blocked   WRITES the draft bill
  *   BILL_UPLOAD_SAVE_ITEM  { acknowledged }                  -> done | item-review | item-blocked   WRITES the item
- *   BILL_UPLOAD_DOCUMENTS  {}                                -> documents saved locally
- *   BILL_UPLOAD_ADD_DOCUMENT { file: { name, base64 }, fileDesc } -> signed in the IREPS signer, uploaded to the bill   WRITES
+ *                          (once the item is saved, CREATE and SAVE_ITEM also look up the bill's documents in ECM)
+ *   BILL_UPLOAD_FIND_DOCUMENTS {}                            -> the bill's documents in ECM again (read-only)
+ *   BILL_UPLOAD_SIGN_UPLOAD { kinds }                        -> the ticked documents, straight from ECM: each signed
+ *                          in the IREPS signer and uploaded to the bill   WRITES
  *   BILL_UPLOAD_FORGET     {}                                -> review        (forgets DocLink's record of an earlier bill)
  *   BILL_UPLOAD_CONFIRM_CHECKED { step, at, checked }        -> the user checked the bill in IREPS after a
  *                          write's answer did not arrive; DocLink may send that step again (review 3.1)
@@ -32,25 +34,54 @@ import {
   forgetBill,
   createDraftBill,
   saveItem,
-  addDocumentToBill,
   confirmCheckedInIreps,
   withStoredBill,
   unknownOutcome,
-  collectBillDocuments,
-  billDocumentTypes
+  listBillDocuments,
+  signAndUploadDocuments
 } from "../services/bill-upload/bill-upload-service.js";
 import { MAX_INVOICE_FILE_RECORDS } from "../services/bill-upload/invoice-file.js";
 import { createBillStore } from "../services/bill-upload/bill-upload-store.js";
 import { tabFetch, tabSignPdf, tabSaveFile, assertIrepsTab } from "../services/bill-upload/tab-transport.js";
-import { MAX_SIGN_BYTES } from "../services/bill-upload/bill-document-upload.js";
 import { searchRnote } from "../services/rnote/rnote-service.js";
 import { searchCrn } from "../services/crn/crn-service.js";
-import { downloadBytes } from "../services/download-service.js";
 import { holdWorker } from "./keep-alive.js";
 
-const IDLE = Object.freeze({ step: "idle", busy: false, running: null, message: "", poNo: "", receipts: [], warnings: [], receiptKey: null, invoiceMode: "ecm", invoice: null, context: null, documents: null, docUpload: null, error: null });
+/**
+ * documents: the bill's documents in ECM for step 5, { billRegNo, rows, problem, at }: rows as
+ * listBillDocuments gives them, each with the `result` of its last Sign & upload; rows null and
+ * `problem` set when ECM could not be read.
+ */
+const IDLE = Object.freeze({ step: "idle", busy: false, running: null, message: "", poNo: "", receipts: [], warnings: [], receiptKey: null, invoiceMode: "ecm", invoice: null, context: null, documents: null, error: null });
+
+const FINDING_DOCUMENTS = "Finding the bill's documents in ECM...";
 
 const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** The bill's numbers: from this run, or DocLink's record of an earlier one. Both are known once the item is saved. */
+function billOf(c) {
+  const existing = (c && c.existing) || {};
+  return { billRegNo: (c && c.billRegNo) || existing.billRegNo || null, dispatchNo: (c && c.dispatchNo) || existing.dispatchNo || null };
+}
+
+const itemSaved = (c) => {
+  const { billRegNo, dispatchNo } = billOf(c);
+  return Boolean(billRegNo && dispatchNo);
+};
+
+/** The document list with each document's latest Sign & upload outcome. */
+function withResults(list, results) {
+  if (!list || !list.rows || !results || !results.length) return list;
+  const byKind = new Map(results.map((r) => [r.kind, r]));
+  return { ...list, rows: list.rows.map((row) => (byKind.has(row.kind) ? { ...row, result: byKind.get(row.kind) } : row)) };
+}
+
+/** What the progress line says while a document is read from ECM, then signed. */
+function signUploadMessage({ phase, document, index, total }, billRegNo) {
+  const which = `Document ${index + 1} of ${total}`;
+  if (phase === "ecm") return `${which}: reading ${document.label} from ECM...`;
+  return `${which}: sign ${document.label} in the IREPS signer window (select your DSC, enter the PIN). DocLink then uploads it to bill ${billRegNo}...`;
+}
 
 /**
  * What a step that Chrome cut off was doing, and what to check before it is repeated
@@ -66,8 +97,8 @@ function interruptedDetail(saved) {
       return `creating the draft bill for invoice ${invoice}${po}. IREPS may have created it: look for it on the PO's Bills for Pay tab in IREPS before you create it again`;
     case "item":
       return `saving the item of draft bill ${bill}. IREPS may have saved it: check bill ${bill} in IREPS (the PO's Bills for Pay tab) before you save the item again`;
-    case "add-document":
-      return `uploading a document to draft bill ${bill}. IREPS may have added it: check the bill's documents in IREPS before you upload it again`;
+    case "sign-upload":
+      return `signing and uploading the documents of draft bill ${bill}. IREPS may have added the last one: check the bill's documents in IREPS before you upload again`;
     case "search":
       return "searching the R-Notes and CRNs. That step only reads IREPS: search again";
     case "prepare":
@@ -75,7 +106,7 @@ function interruptedDetail(saved) {
     case "review":
       return "checking your changes. That step only reads IREPS: apply them again";
     case "documents":
-      return "getting the documents from ECM. Nothing was sent to IREPS: get them again";
+      return "finding the bill's documents in ECM. That step only reads ECM: click Look in ECM again";
     default:
       return `${lower(saved.message || "running a bill step")} Check the bill in IREPS (the PO's Bills for Pay tab) before you repeat it`;
   }
@@ -89,13 +120,12 @@ function causeChain(error) {
 }
 
 /**
- * @param {{ broadcast: (type: string, payload: object) => void, parseSearchPo: (html: string, options: object) => Promise<object> }} hooks
+ * @param {{ broadcast: (type: string, payload: object) => void, parseSearchPo: (html: string, options: object) => Promise<object>,
+ *           onJobEnded?: () => void, ecm?: { findBillDocuments?: Function, fetchBillDocument?: Function } }} deps
+ *   onJobEnded: called when each step ends (done or failed), so that a scheduled download that waited for it may run;
+ *   ecm: the ECM reads of step 5 (tests inject fakes; by default the configured ECM)
  */
-/**
- * @param {{ broadcast: Function, parseSearchPo: Function, onJobEnded?: () => void }} deps
- *   onJobEnded: called when each step ends (done or failed), so that a scheduled download that waited for it may run
- */
-export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () => {} }) {
+export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () => {}, ecm = {} }) {
   let state = { ...IDLE, updatedAt: Date.now() };
   let restored = false;
   const store = createBillStore();
@@ -136,6 +166,7 @@ export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () 
     return {
       step: state.step,
       busy: state.busy,
+      running: state.running || null,
       message: state.message,
       poNo: state.poNo,
       receipts: state.receipts,
@@ -158,8 +189,6 @@ export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () 
           }
         : null,
       documents: state.documents,
-      docUpload: state.docUpload || null,
-      documentTypes: billDocumentTypes(),
       error: state.error,
       updatedAt: state.updatedAt
     };
@@ -169,6 +198,37 @@ export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () 
     if (error instanceof IrepsError) return describeError(error.code, { status: error.status, detail: error.detail });
     logger.error("Bill upload failed", error);
     return describeError("UNKNOWN", { detail: (error && error.message) || String(error) });
+  }
+
+  /**
+   * The bill's documents in ECM for step 5 (read-only). Never fails the step that asks for it: a
+   * lookup that fails is shown in step 5 with its reason, and "Look in ECM again" repeats it.
+   */
+  async function lookUpDocuments(c) {
+    const { billRegNo } = billOf(c);
+    const at = new Date().toISOString();
+    try {
+      const rows = await listBillDocuments({ invoice: c.invoice, receipt: c.receipt, inspectionAgency: (c.item && c.item.inspectionAgency) || null }, ecm);
+      logger.info(`Bill upload: ${rows.filter((r) => r.uid).length} of the ${rows.length} bill document types found in ECM`, { bill: billRegNo, invoice: c.invoice && c.invoice.invoiceNumber });
+      return { billRegNo, rows, problem: null, at };
+    } catch (error) {
+      const info = described(error);
+      logger.warn(`Bill upload: the bill's documents could not be read from ECM: ${info.title}`, { code: error && error.code, detail: error && error.detail, cause: causeChain(error) });
+      return { billRegNo, rows: null, problem: info.message, at };
+    }
+  }
+
+  /** The notice when ECM holds none of the bill's documents: the user attaches them in IREPS. */
+  function nothingInEcm(documents, c) {
+    if (!documents.rows || documents.rows.some((r) => r.uid)) return null;
+    return describeError(BILL_ERROR.NO_DOCUMENTS, { detail: `ECM has none of the bill's documents for invoice ${(c.invoice && c.invoice.invoiceNumber) || "?"} / PO ${c.receipt.poNo}. Attach them in IREPS yourself (see Finish in IREPS).` });
+  }
+
+  /** After a successful item save: the bill is shown as done while its documents are looked up in ECM. */
+  async function doneWithDocuments(context) {
+    await set({ step: "done", context, running: "documents", message: FINDING_DOCUMENTS, documents: null });
+    const documents = await lookUpDocuments(context);
+    return { step: "done", context, documents, error: nothingInEcm(documents, context) };
   }
 
   /** Run one step in the background; `work` returns the state patch of its success. */
@@ -246,7 +306,13 @@ export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () 
         const invoice = await invoiceForReceipt({ receipt, mode: invoiceMode, fields: msg.manualInvoice || {}, file: invoiceMode === "file" ? { name: file.name, records: file.records } : null });
         if (invoiceMode === "file") logger.info("Bill upload: invoice from JSON file", { file: file.name, invoice: invoice.invoiceNumber, po: receipt.poNo, poSr: receipt.poSr });
         const context = await prepareBill({ receipt, invoice, overrides: msg.overrides || {} }, irepsDeps(msg.panelTabId));
-        return { step: "review", receiptKey: receipt.key, invoiceMode, invoice, context, documents: null };
+        // a bill DocLink created earlier for this receipt, with its item saved: its documents can still be uploaded
+        let documents = null;
+        if (itemSaved(context)) {
+          await set({ message: FINDING_DOCUMENTS });
+          documents = await lookUpDocuments(context);
+        }
+        return { step: "review", receiptKey: receipt.key, invoiceMode, invoice, context, documents };
       });
     },
 
@@ -301,7 +367,7 @@ export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () 
       return run("create", "Creating the draft bill in IREPS...", async () => {
         await assertIrepsTab(msg.panelTabId);
         const { outcome, context } = await createDraftBill(state.context, { acknowledged: msg.acknowledged === true }, irepsDeps(msg.panelTabId));
-        return { step: outcome === "item-saved" ? "done" : outcome, context };
+        return outcome === "item-saved" ? doneWithDocuments(context) : { step: outcome, context };
       });
     },
 
@@ -313,52 +379,62 @@ export function createBillUploadJob({ broadcast, parseSearchPo, onJobEnded = () 
       return run("item", "Saving the bill item in IREPS...", async () => {
         await assertIrepsTab(msg.panelTabId);
         const { outcome, context } = await saveItem(state.context, { acknowledged: msg.acknowledged === true }, irepsDeps(msg.panelTabId));
-        return { step: outcome === "item-saved" ? "done" : outcome, context };
+        return outcome === "item-saved" ? doneWithDocuments(context) : { step: outcome, context };
       });
     },
 
-    // One PDF onto the draft bill: signed by the user in the IREPS signer, stored and registered
-    // in IREPS (services/bill-upload/bill-document-upload.js).
-    [MESSAGE_TYPES.BILL_UPLOAD_ADD_DOCUMENT]: async (msg) => {
+    // Step 5 again, when the lookup after the item save failed (ECM not reachable) or ECM has received
+    // a document since. Reads ECM only; nothing is downloaded or saved locally.
+    [MESSAGE_TYPES.BILL_UPLOAD_FIND_DOCUMENTS]: async () => {
       await restore();
       const c = state.context;
-      const billRegNo = c && (c.billRegNo || (c.existing && c.existing.billRegNo));
-      const dispatchNo = c && (c.dispatchNo || (c.existing && c.existing.dispatchNo));
+      if (!itemSaved(c)) return { started: false, error: describeError(BILL_ERROR.NOT_PREPARED, { detail: "The bill's documents are looked up once its item is saved" }) };
+      const step = state.step;
+      return run("documents", FINDING_DOCUMENTS, async () => {
+        const documents = await lookUpDocuments(c);
+        return { step, documents, error: nothingInEcm(documents, c) };
+      });
+    },
+
+    // The ticked documents onto the draft bill, straight from ECM, one after the other: each signed by
+    // the user in the IREPS signer, stored and registered in IREPS (bill-upload-service.js
+    // signAndUploadDocuments, bill-document-upload.js).
+    [MESSAGE_TYPES.BILL_UPLOAD_SIGN_UPLOAD]: async (msg) => {
+      await restore();
+      const c = state.context;
+      const { billRegNo, dispatchNo } = billOf(c);
       if (!c || !billRegNo || !dispatchNo) {
         return { started: false, error: describeError(BILL_ERROR.NOT_PREPARED, { detail: "Documents can be added once the bill item is saved (IREPS needs the dispatch no.)" }) };
       }
-      const file = msg.file;
-      if (!(file && typeof file.name === "string" && typeof file.base64 === "string" && file.base64.length && file.base64.length < (MAX_SIGN_BYTES * 4) / 3 + 8)) {
-        return { started: false, error: describeError(BILL_ERROR.DOC_INVALID, { detail: "Choose a PDF below 8 MB first" }) };
+      const list = state.documents;
+      if (!list || !list.rows || list.billRegNo !== billRegNo) {
+        return { started: false, error: describeError(BILL_ERROR.NOT_PREPARED, { detail: "DocLink has not found this bill's documents in ECM yet: click Look in ECM again" }) };
       }
-      const fileDesc = typeof msg.fileDesc === "string" ? msg.fileDesc : "";
+      const kinds = new Set(Array.isArray(msg.kinds) ? msg.kinds.filter((k) => typeof k === "string") : []);
+      const chosen = list.rows.filter((row) => row.uid && kinds.has(row.kind));
+      if (!chosen.length) return { started: false, error: describeError(BILL_ERROR.DOC_INVALID, { detail: "Tick at least one document that is in ECM" }) };
       const step = state.step;
-      return run("add-document", `Sign ${file.name} in the IREPS signer window (select your DSC, enter the PIN); DocLink then uploads it to bill ${billRegNo}...`, async () => {
+      return run("sign-upload", signUploadMessage({ phase: "ecm", document: chosen[0], index: 0, total: chosen.length }, billRegNo), async () => {
         await assertIrepsTab(msg.panelTabId);
         const bill = { billRegNo, dispatchNo, vendorCode: c.form.literals.vendorCode, thumbprint: c.form.certThumbprint, spmBillRegNo: c.form.literals.spmBillRegNo };
-        const result = await addDocumentToBill(
-          state.context,
-          { bill, file, fileDesc },
-          { store, fetch: tabFetch(msg.panelTabId), signPdf: tabSignPdf(msg.panelTabId), saveFile: tabSaveFile(msg.panelTabId) }
-        );
-        logger.info(`Bill upload: document uploaded to bill ${billRegNo}`, { file: result.fileName, desc: fileDesc, documents: result.documents.length });
-        return { step, context: { ...state.context, documentsOnBill: result.documents }, docUpload: { fileName: result.fileName, fileDesc: fileDesc.trim(), billRegNo, at: new Date().toISOString() } };
-      });
-    },
-
-    [MESSAGE_TYPES.BILL_UPLOAD_DOCUMENTS]: async () => {
-      await restore();
-      if (!state.context) return { started: false, error: describeError(BILL_ERROR.NOT_PREPARED, { detail: "Prepare the bill first" }) };
-      const step = state.step;
-      return run("documents", "Fetching the invoice documents from ECM...", async () => {
-        const c = state.context;
-        const result = await collectBillDocuments(
-          { invoice: c.invoice, receipt: c.receipt, inspectionAgency: (c.item && c.item.inspectionAgency) || null },
-          { saveFile: (bytes, path) => downloadBytes(bytes, { path, mimeType: "application/pdf" }) }
-        );
-        // the per-document rows stay on screen either way; "none usable" is reported as well
-        const none = !result.documents.some((d) => d.status === "saved");
-        return { step, documents: result, error: none ? describeError(BILL_ERROR.NO_DOCUMENTS, { detail: `ECM has no usable document for invoice ${c.invoice.invoiceNumber} / PO ${c.receipt.poNo}.` }) : null };
+        const deps = {
+          store,
+          fetch: tabFetch(msg.panelTabId),
+          signPdf: tabSignPdf(msg.panelTabId),
+          saveFile: tabSaveFile(msg.panelTabId),
+          fetchBillDocument: ecm.fetchBillDocument,
+          // each document's outcome shows as soon as it is known, so a later failure keeps the ones before it
+          onProgress: (event) => set({ message: event.phase === "done" ? state.message : signUploadMessage(event, billRegNo), documents: withResults(state.documents, event.results) })
+        };
+        try {
+          const out = await signAndUploadDocuments(state.context, { bill, documents: chosen }, deps);
+          const count = (status) => out.results.filter((r) => r.status === status).length;
+          logger.info(`Bill upload: ${count("uploaded")} of ${chosen.length} documents uploaded to bill ${billRegNo}`, { skipped: count("skipped") });
+          return { step, context: out.context, documents: withResults(state.documents, out.results) };
+        } catch (error) {
+          if (error && error.results) await set({ documents: withResults(state.documents, error.results) });
+          throw error;
+        }
       });
     }
   };

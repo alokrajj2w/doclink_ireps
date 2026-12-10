@@ -27,6 +27,7 @@ const STORE_KEY = "doclink.billUploads";
  * @property {string} roNo
  * @property {{ step: "header"|"item"|"document", why: string, at: string, fileName?: string, fileDesc?: string }|null} [unknown]
  *           a write whose answer did not arrive (IREPS may have saved it)
+ * @property {{ fileName: string, description: string, at: string }[]} [documents]  the documents DocLink added to the bill
  * @property {string} createdAt   ISO
  * @property {string} updatedAt   ISO
  */

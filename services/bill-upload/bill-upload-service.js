@@ -16,13 +16,14 @@
  *                              afterwards), then saveItem()
  *      saveItem()              fetchPOItemDetails / RO list / RO details -> amounts computed and
  *                              checked -> WRITES saveBillDetails.do
- *   5. collectBillDocuments()  the invoice's documents from ECM, checked (PDF, < 8 MB) and saved to
- *                              Downloads/DocLink/IREPS/BillUpload/<invoice>/ with the IREPS description
+ *   5. listBillDocuments()     the bill's documents in ECM, looked up once the item is saved (read-only;
+ *                              nothing is downloaded or saved locally)
+ *      signAndUploadDocuments() WRITES the ticked ones, straight from ECM onto the draft bill: each one
+ *                              signed by the user in the IREPS signer (DSC and PIN), stored and registered
  *
- * Attaching the signed documents, the preview and Sign & Submit stay with the user in IREPS
- * (signing is manual by decision). A receipt with a bill DocLink created is never billed
- * again (bill-upload-store.js), an invoice DocLink billed on one receipt is not billed on
- * another, and nothing is written while an error check stands or a warning is unconfirmed.
+ * The preview and the final Sign & Submit stay with the user in IREPS. A receipt with a bill DocLink
+ * created is never billed again (bill-upload-store.js), an invoice DocLink billed on one receipt is
+ * not billed on another, and nothing is written while an error check stands or a warning is unconfirmed.
  *
  * Every write (header, item, document) is recorded before it is sent and cleared by IREPS's
  * answer (guardedWrite). When the answer does not arrive, IREPS may have saved it: the step stays
@@ -36,8 +37,6 @@
 import { IrepsError } from "../ireps-api.js";
 import { isIrepsLoginPage } from "../session-service.js";
 import { SEARCH_PO_MODE } from "../search-po/search-po-api.js";
-import { sanitiseFilename } from "../../utils/filename.js";
-import { looksLikePdf } from "../search-po/document-downloader.js";
 import { logger } from "../../utils/logger.js";
 import {
   BILL_ERROR,
@@ -54,11 +53,9 @@ import {
 } from "./bill-upload-api.js";
 import { hasBillForm, parseBillForm } from "./bill-form.js";
 import { buildHeader, buildItem, precheckReceipt, quantityOf, deriveSupplierGstin, hsnCheck } from "./bill-rules.js";
-import { BILL_DOCUMENTS, MAX_DOCUMENT_BYTES, findBillDocuments, fetchBillDocument, retrieveInvoice, manualInvoice } from "./ecm-invoice.js";
+import { MAX_DOCUMENT_BYTES, findBillDocuments, fetchBillDocument, retrieveInvoice, manualInvoice } from "./ecm-invoice.js";
 import { invoiceFromFile, receiptInvoiceKey } from "./invoice-file.js";
-import { uploadBillDocument, irepsFileName } from "./bill-document-upload.js";
-
-export const BILL_UPLOAD_SUBFOLDER = "DocLink/IREPS/BillUpload";
+import { uploadBillDocument, irepsFileName, bytesToBase64, isPdf } from "./bill-document-upload.js";
 
 /* -------------------------------------------------------------------------- */
 /* 1. Receipts                                                                */
@@ -673,6 +670,8 @@ export async function saveItem(context, { acknowledged = false } = {}, deps) {
  * WRITES: one PDF onto the draft bill, signed by the user in the IREPS signer, stored and
  * registered (bill-document-upload.js). The registration is guarded like the bill's other
  * writes, and refused while the answer to an earlier write of this bill is missing (review 3.1).
+ * The receipt's store entry keeps what DocLink added (file name, description), so the document is
+ * not offered again, also after the browser was closed.
  * @param {object} context  the bill's context (receipt, billRegNo)
  * @param {{ bill: object, file: { name: string, base64: string }, fileDesc: string }} input  as uploadBillDocument takes it
  * @param {{ store: object, fetch: typeof fetch, signPdf: Function, saveFile: Function, today?: Date }} deps
@@ -683,8 +682,9 @@ export async function addDocumentToBill(context, { bill, file, fileDesc }, deps)
   if (stored && stored.unknown) throw unknownOutcomeError(stored, { ...context, existing: stored });
   const unknown = { step: "document", fileName: irepsFileName(file && file.name), fileDesc: String(fileDesc || "").trim() };
   const patch = { status: (stored && stored.status) || "item-saved", billRegNo: bill.billRegNo, dispatchNo: bill.dispatchNo };
+  const added = (result) => ({ documents: [...((stored && stored.documents) || []), { fileName: result.fileName, description: unknown.fileDesc, at: new Date().toISOString() }] });
   try {
-    return await guardedWrite({ key, patch, unknown }, deps, (d) => uploadBillDocument({ bill, file, fileDesc }, d));
+    return await guardedWrite({ key, patch, unknown, saved: added }, deps, (d) => uploadBillDocument({ bill, file, fileDesc }, d));
   } catch (error) {
     if (error && error.code === BILL_ERROR.OUTCOME_UNKNOWN) error.context = { ...context, existing: await deps.store.get(key) };
     throw error;
@@ -715,7 +715,7 @@ export async function confirmCheckedInIreps(context, { step, at } = {}, deps) {
 /* 5. Documents                                                               */
 /* -------------------------------------------------------------------------- */
 
-/** Is a bill document expected for this inspection agency? "required" | "conditional" | "optional" */
+/** Is a bill document expected for this inspection agency? "required" | "conditional" | "optional" | "not-needed" */
 export function documentNeed(document, inspectionAgency) {
   if (document.when === "always") return "required";
   if (document.when === "TPI") return inspectionAgency === "TPI" ? "required" : inspectionAgency ? "not-needed" : "conditional";
@@ -724,54 +724,110 @@ export function documentNeed(document, inspectionAgency) {
 }
 
 /**
- * Fetch the invoice's documents from ECM and save them locally for the user to attach in IREPS.
+ * The bill's documents in ECM, looked up once the item is saved (read-only: nothing is downloaded or
+ * saved on this computer). One row per BILL_DOCUMENTS type, in that order: the newest ECM document of
+ * the type for this invoice / PO (uid null when ECM has none), the description it gets in IREPS, and
+ * whether this inspection needs it.
  * @param {{ invoice: object, receipt: object, inspectionAgency?: string|null }} input
- * @param {{ saveFile: (bytes: Uint8Array, path: string) => Promise<{ downloadId: number|null, filename: string }>, findBillDocuments?: Function, fetchBillDocument?: Function }} deps
+ * @param {{ findBillDocuments?: Function }} [deps]  the ECM lookup (tests); the IREPS transport is never passed to the ECM
+ * @returns {Promise<{ kind: string, code: string, label: string, fileDesc: string, need: string, uid: string|null, filename: string|null, others: number }[]>}
  */
-export async function collectBillDocuments({ invoice, receipt, inspectionAgency = null }, deps) {
-  const invoiceNumber = String(invoice.invoiceNumber || "").trim();
-  const find = deps.findBillDocuments || findBillDocuments;
-  const fetchDoc = deps.fetchBillDocument || fetchBillDocument;
-  const found = await find({ invoiceNumber, poNumber: receipt.poNo }, deps);
-  const folder = `${BILL_UPLOAD_SUBFOLDER}/${sanitiseFilename(invoiceNumber || receipt.poNo)}`;
-  const results = [];
-  for (const entry of found) {
-    const { document } = entry;
-    const need = documentNeed(document, inspectionAgency);
-    const row = { kind: document.kind, code: document.code, label: document.label, fileDesc: document.fileDesc, need, status: "missing", filename: null, downloadId: null, bytes: 0, note: null };
-    if (!entry.uid) {
-      row.note = need === "required" ? "not found in ECM" : null;
-      results.push(row);
-      continue;
-    }
-    if (entry.others) row.note = `${entry.others} older ${document.label} document(s) in ECM were not used`;
-    try {
-      const blob = await fetchDoc(entry.uid, deps);
-      row.bytes = blob.bytes.length;
-      if (!looksLikePdf(blob.bytes)) {
-        row.status = "invalid";
-        row.note = "the ECM file is not a PDF";
-      } else if (blob.bytes.length >= MAX_DOCUMENT_BYTES) {
-        row.status = "too-large";
-        row.note = `${(blob.bytes.length / 1048576).toFixed(1)} MB; IREPS accepts files below 8 MB`;
-      } else {
-        const name = `${sanitiseFilename(invoiceNumber || receipt.poNo)}_${document.code}.pdf`;
-        const saved = await deps.saveFile(blob.bytes, `${folder}/${name}`);
-        row.status = "saved";
-        row.filename = saved.filename || name;
-        row.downloadId = saved.downloadId ?? null;
-      }
-    } catch (error) {
-      row.status = "failed";
-      row.note = (error && (error.detail || error.message)) || "download failed";
-    }
-    results.push(row);
-  }
-  const missingRequired = results.filter((r) => r.need === "required" && r.status !== "saved");
-  return { folder, documents: results, missingRequired: missingRequired.map((r) => r.label) };
+export async function listBillDocuments({ invoice, receipt, inspectionAgency = null }, deps = {}) {
+  const find = deps.findBillDocuments || ((key) => findBillDocuments(key));
+  const found = await find({ invoiceNumber: String((invoice && invoice.invoiceNumber) || "").trim(), poNumber: receipt.poNo });
+  return found.map(({ document, uid, filename, others }) => ({
+    kind: document.kind,
+    code: document.code,
+    label: document.label,
+    fileDesc: document.fileDesc,
+    need: documentNeed(document, inspectionAgency),
+    uid: uid || null,
+    filename: filename || null,
+    others: others || 0
+  }));
 }
 
-/** The document types, for the panel (labels, descriptions to type). */
-export function billDocumentTypes() {
-  return BILL_DOCUMENTS.map((d) => ({ kind: d.kind, code: d.code, label: d.label, fileDesc: d.fileDesc, when: d.when }));
+/** The name an ECM document gets on the bill: <invoice no.>_<code>.pdf, in the characters IREPS keeps. */
+export function billDocumentFileName({ invoiceNumber, poNumber }, code) {
+  // an invoice no. may hold "/" (IREPS allows "-" and "/"), which irepsFileName would take for a folder
+  const number = String(invoiceNumber || poNumber || "").trim().replace(/[\\/]/g, "-");
+  return irepsFileName(`${number || "document"}_${code}.pdf`);
+}
+
+const sameDescription = (a, b) => String(a || "").replace(/\s+/g, " ").trim().toUpperCase() === String(b || "").replace(/\s+/g, " ").trim().toUpperCase();
+
+/**
+ * The descriptions on the bill now: IREPS's document list from its last answer, and what DocLink added
+ * (the store's record, kept when the browser was closed). The side panel reads the same two lists.
+ */
+export function descriptionsOnBill(context) {
+  const listed = (context.documentsOnBill || []).map((d) => d.description);
+  const added = ((context.existing && context.existing.documents) || []).map((d) => d.description);
+  return [...listed, ...added].filter(Boolean);
+}
+
+/**
+ * WRITES: the chosen ECM documents onto the draft bill, one after the other and straight from ECM
+ * (nothing is saved on this computer): each is read from ECM, signed by the user in the IREPS signer
+ * (DSC and PIN), stored and registered with its IREPS description (addDocumentToBill, guarded like
+ * every bill write). A document already on the bill is not sent again, and a file IREPS cannot take
+ * (not a PDF, 8 MB or more) is skipped with the reason before the signer opens. Any other failure (ECM,
+ * the signer, IREPS) stops the run at that document, as the ones after it would meet it too; the error
+ * carries `results` and the `context` so far.
+ * @param {object} context  the bill's context (receipt, invoice, documentsOnBill, existing)
+ * @param {{ bill: object, documents: object[] }} input  bill as uploadBillDocument takes it; documents:
+ *        rows of listBillDocuments, each with a uid
+ * @param {{ store: object, fetch: typeof fetch, signPdf: Function, saveFile: Function, today?: Date,
+ *           fetchBillDocument?: (uid: string) => Promise<{ bytes: Uint8Array }>,
+ *           onProgress?: (event: { phase: "ecm"|"sign"|"done", document: object, index: number, total: number, results: object[] }) => (void|Promise<void>) }} deps
+ *        fetchBillDocument: the ECM read (tests); the IREPS transport in `fetch` never reaches the ECM
+ * @returns {Promise<{ results: { kind: string, code: string, status: "uploaded"|"skipped"|"failed", fileName: string, note: string|null, at: string }[], context: object }>}
+ */
+export async function signAndUploadDocuments(context, { bill, documents }, deps) {
+  const readEcm = deps.fetchBillDocument || ((uid) => fetchBillDocument(uid));
+  const progress = async (event) => {
+    try {
+      if (deps.onProgress) await deps.onProgress(event);
+    } catch (error) {
+      // the panel's progress line never stops an upload
+      logger.debug("Bill upload: the progress update failed", error);
+    }
+  };
+  const names = { invoiceNumber: context.invoice && context.invoice.invoiceNumber, poNumber: context.receipt.poNo };
+  const results = [];
+  let current = context;
+  for (const [index, document] of documents.entries()) {
+    const step = { document, index, total: documents.length };
+    const fileName = billDocumentFileName(names, document.code);
+    const result = (status, note = null) => ({ kind: document.kind, code: document.code, status, fileName, note, at: new Date().toISOString() });
+    try {
+      if (descriptionsOnBill(current).some((d) => sameDescription(d, document.fileDesc))) {
+        throw new IrepsError(BILL_ERROR.DOC_INVALID, "already on the bill", { detail: `a document "${document.fileDesc}" is on bill ${bill.billRegNo} already` });
+      }
+      await progress({ ...step, phase: "ecm", results: results.slice() });
+      const { bytes } = await readEcm(document.uid);
+      // checked before the signer opens: a file IREPS refuses is never signed
+      const refused = !bytes || !bytes.length ? "ECM gave an empty file" : bytes.length >= MAX_DOCUMENT_BYTES ? `the ECM file is ${(bytes.length / 1048576).toFixed(1)} MB; IREPS takes PDFs below 8 MB` : !isPdf(bytes) ? "the ECM file is not a PDF" : null;
+      if (refused) throw new IrepsError(BILL_ERROR.DOC_INVALID, "not usable", { detail: refused });
+      await progress({ ...step, phase: "sign", results: results.slice() });
+      const uploaded = await addDocumentToBill(current, { bill, file: { name: fileName, base64: bytesToBase64(bytes) }, fileDesc: document.fileDesc }, deps);
+      current = { ...current, documentsOnBill: uploaded.documents };
+      results.push(result("uploaded"));
+    } catch (error) {
+      const note = (error && (error.detail || error.message)) || String(error);
+      if (error && error.code === BILL_ERROR.DOC_INVALID) {
+        // the document's own problem, found before anything was sent: the next one goes on
+        results.push(result("skipped", note));
+      } else {
+        results.push(result("failed", note));
+        if (error && typeof error === "object") {
+          error.results = results;
+          if (!error.context) error.context = { ...current, existing: await deps.store.get(current.receipt.key).catch(() => current.existing) };
+        }
+        throw error;
+      }
+    }
+    await progress({ ...step, phase: "done", results: results.slice() });
+  }
+  return { results, context: { ...current, existing: await deps.store.get(current.receipt.key) } };
 }

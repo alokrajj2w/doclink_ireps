@@ -44,11 +44,11 @@ export const MESSAGE_TYPES = Object.freeze({
   BILL_UPLOAD_REVIEW: "BILL_UPLOAD_REVIEW",
   BILL_UPLOAD_CREATE: "BILL_UPLOAD_CREATE",
   BILL_UPLOAD_SAVE_ITEM: "BILL_UPLOAD_SAVE_ITEM",
-  BILL_UPLOAD_DOCUMENTS: "BILL_UPLOAD_DOCUMENTS",
+  BILL_UPLOAD_FIND_DOCUMENTS: "BILL_UPLOAD_FIND_DOCUMENTS",
   BILL_UPLOAD_GET_STATE: "BILL_UPLOAD_GET_STATE",
   BILL_UPLOAD_RESET: "BILL_UPLOAD_RESET",
   BILL_UPLOAD_FORGET: "BILL_UPLOAD_FORGET",
-  BILL_UPLOAD_ADD_DOCUMENT: "BILL_UPLOAD_ADD_DOCUMENT",
+  BILL_UPLOAD_SIGN_UPLOAD: "BILL_UPLOAD_SIGN_UPLOAD",
   BILL_UPLOAD_CONFIRM_CHECKED: "BILL_UPLOAD_CONFIRM_CHECKED",
   // Phase 1 scheduled downloads (services/scheduler/, background/scheduler-job.js)
   SCHEDULE_GET_STATE: "SCHEDULE_GET_STATE",
@@ -810,12 +810,12 @@ export const ERROR_CATALOG = Object.freeze({
   },
   BILL_SIGNER_UNAVAILABLE: {
     title: "IREPS signer not reachable",
-    message: "DocLink could not reach the IREPS signing app (eMudhra IREPSSigner) on this computer: {detail}. Start the signer, reload the IREPS tab and try again. Nothing was uploaded.",
+    message: "DocLink could not reach the IREPS signing app (eMudhra IREPSSigner) on this computer: {detail}. Start the signer, reload the IREPS tab and click Sign & upload again. This document was not uploaded (any uploaded before it stay on the bill).",
     connection: "connected"
   },
   BILL_SIGN_FAILED: {
     title: "Document not signed",
-    message: "{detail}. Nothing was uploaded.",
+    message: "{detail}. This document was not uploaded (any uploaded before it stay on the bill).",
     notice: true,
     connection: "connected"
   },

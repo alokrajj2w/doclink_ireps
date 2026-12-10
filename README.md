@@ -1909,15 +1909,15 @@ Started by hand from the side panel (**Bill** on the main view's *Upload* card).
                 bill page -> item checks -> saveBillDetails.do
              each write is recorded for the receipt before it is sent; a lost answer stops that
              step (see Safety rules)
-5 Documents  the invoice's ECM documents (per-type NXQL by invoice no. / PO no., newest per type),
-             checked (PDF, < 8 MB) and saved to Downloads/DocLink/IREPS/BillUpload/<invoice>/,
-             each with the description to type in IREPS
-5b Upload    once the item is saved (IREPS needs the dispatch no.), one PDF < 8 MB at a time with
-             its description (min. 5 characters): IREPS signer on the user's PC (wss://127.0.0.1:2175;
-             the user selects the DSC and enters the PIN) -> the signature must be from the DSC
-             registered in IREPS (certThumbprint) -> /cgi-bin/save.php -> uploadBillDocuments.do,
+5 Sign &     once the item is saved (IREPS needs the dispatch no.): the bill's documents in ECM
+  upload     (per-type NXQL by invoice no. / PO no., newest per type; read-only, nothing is
+             downloaded), each with its fixed IREPS description. Sign & upload to IREPS takes the
+             ticked ones in that order, one at a time, straight from ECM (a PDF below 8 MB, else
+             skipped with the reason): IREPS signer on the user's PC (wss://127.0.0.1:2175; the user
+             selects the DSC and enters the PIN for each document) -> the signature must be from the
+             DSC registered in IREPS (certThumbprint) -> /cgi-bin/save.php -> uploadBillDocuments.do,
              all from the IREPS tab -> the documents now on the bill
-Then in IREPS (manual): open the draft bill, attach any document not uploaded from DocLink
+Then in IREPS (manual): open the draft bill, attach any document ECM does not have
 (each signed in the IREPS signer), Generate Preview, Sign & Submit with DSC + PIN.
 ```
 
@@ -1928,10 +1928,10 @@ Then in IREPS (manual): open the draft bill, attach any document not uploaded fr
 | `services/bill-upload/bill-rules.js` | Pure rules: `buildHeader`, `buildItem`, `computeAmounts`, GST split (IGST vs CGST + SGST / UTGST from the header states), state codes, the supplier-GSTIN-by-division and state-of-supply derivations, every check |
 | `services/bill-upload/invoice-file.js` | The JSON-file invoice source: `parseInvoiceFile` (a list, `{ "invoices": [...] }` or one invoice, in ECM's column names; at most 1 MB / 500 invoices), `invoiceFromFile` (the receipt's invoice by PO + PO Sr + quantity, numbers compared by value). The file is picked in the panel at run time, never bundled, so it works in the built extension. Sample: `test/mock/sample_upload.json` |
 | `services/bill-upload/ecm-invoice.js` | `retrieveInvoice` (answer read defensively - its format is not documented yet), `manualInvoice`, the bill document types with their IREPS descriptions, document search and fetch |
-| `services/bill-upload/bill-upload-service.js` | The steps above (`findBillableReceipts`, `prepareBill`, `reviewBill`, `createDraftBill`, `saveItem`, `collectBillDocuments`, `addDocumentToBill`), `guardedWrite` (every write recorded before it is sent), `confirmCheckedInIreps` |
+| `services/bill-upload/bill-upload-service.js` | The steps above (`findBillableReceipts`, `prepareBill`, `reviewBill`, `createDraftBill`, `saveItem`, `listBillDocuments`, `signAndUploadDocuments`, `addDocumentToBill`), `guardedWrite` (every write recorded before it is sent), `confirmCheckedInIreps` |
 | `services/bill-upload/bill-upload-store.js` | Per receipt, what DocLink already wrote (bill reg no., dispatch no.; identifiers only) in `chrome.storage.local`: a receipt is never billed twice, also after a restart; also a write whose answer did not arrive (unknown: step, reason, time), which stops that step until the user confirms they checked IREPS |
-| `services/bill-upload/tab-transport.js` | A `fetch` that runs in the panel's IREPS tab (`chrome.scripting`) for the bill calls, ending at IREPS's 120 s deadline (the request's abort signal) and telling the tab to cancel; `tabSignPdf` / `tabSaveFile` for step 5b |
-| `services/bill-upload/bill-document-upload.js` | Step 5b (`uploadBillDocument`): the signer request and its frames (as IREPS' CRISPKI.js sends them), the signer's answer, the thumbprint check, `save.php` and `uploadBillDocuments.do` |
+| `services/bill-upload/tab-transport.js` | A `fetch` that runs in the panel's IREPS tab (`chrome.scripting`) for the bill calls, ending at IREPS's 120 s deadline (the request's abort signal) and telling the tab to cancel; `tabSignPdf` / `tabSaveFile` for step 5 |
+| `services/bill-upload/bill-document-upload.js` | One document of step 5 (`uploadBillDocument`): the signer request and its frames (as IREPS' CRISPKI.js sends them), the signer's answer, the thumbprint check, `save.php` and `uploadBillDocuments.do` |
 | `background/bill-tab-request.js` | Injected into the IREPS tab (isolated world, versioned): sends the bill calls from the portal's own origin (a request is cancelled on `DOCLINK_TAB_ABORT`), talks to the IREPS signer, stores the signed PDF with `save.php` |
 | `background/bill-upload-job.js` | Service-worker job: `BILL_UPLOAD_*` messages, one step at a time, state in `chrome.storage.session`, `BILL_UPLOAD_UPDATE` to the panel. When a bill step ends, a scheduled download that waited for it may run at once |
 | `popup/popup-bill-upload.js` | The view |
@@ -1981,9 +1981,31 @@ only DocLink's record: the old draft's bill number stays on screen with where to
 find it (the PO's *Bills for Pay* tab), as it is still in IREPS, and the new
 bill's last steps remind the user to delete it. *Finish in IREPS* is built from
 the documents' real states: documents already on the bill are not asked for
-again, the files DocLink saved are named, and a needed document DocLink has no
-file for is listed with the description to type. The IREPS-tab script is
-injected once per tab, and again only when the page was reloaded.
+again, the ones ECM has that are not on the bill yet are named (upload them with
+Sign & upload, or attach them in IREPS), and a needed document ECM does not have,
+or one whose ECM file IREPS cannot take, is listed with the description to type.
+It shows once a step has ended, not while ECM is read or documents are uploaded.
+The IREPS-tab script is injected once per tab, and again only when the page was
+reloaded.
+
+**Step 5, Sign & upload to IREPS** (since 1.8.4; up to 1.8.3 DocLink saved the
+ECM documents to `Downloads/DocLink/IREPS/BillUpload/<invoice>/` and the user
+uploaded each one with a file picker and a typed description). As soon as the
+item is saved, DocLink lists the bill's documents found in ECM, each with its
+IREPS description (fixed per type: `BILL_DOCUMENTS` in `ecm-invoice.js`), and
+ticks every one ECM has, except one this inspection does not need (the IC when
+the inspection is not by a TPI). Nothing is saved on the computer, and the user
+picks no file and types no description. **Sign & upload to IREPS** sends the
+ticked ones in the list's order: each is read from ECM, checked (a PDF below
+8 MB; otherwise it is skipped with the reason and the next one goes on), signed
+in the IREPS signer (its window opens for every document) and registered on the
+bill; each one's outcome shows as it ends. A document whose description is on
+the bill already (IREPS's list, or DocLink's record of what it added,
+`documents` in the receipt's store entry) is never sent again. When the signer
+cannot be reached or a write fails, the run stops at that document; the ones
+before it stay on the bill. A document ECM does not have is attached in IREPS by
+hand. **Look in ECM again** (shown when ECM could not be read or a needed
+document is missing) only reads ECM.
 
 What DocLink derives because the ECM does not carry it yet (upload.md section 8,
 to be confirmed by the business): supplier GSTIN from ECM `division`
@@ -2002,7 +2024,9 @@ The mock portal serves the flow up to the registered documents, including the EC
 with the bill screens at http://localhost:8765/mock/bill/ (TESTING.md C9);
 `node test/mock/bill-flow-check.mjs` runs the bill code against every test receipt, and checks that
 a header whose answer is lost (the mock saves it, then answers HTTP 503) is reported as unknown and
-never sent twice. The mock serves `save.php` and `uploadBillDocuments.do`; signing needs the real
+never sent twice; for every bill whose item was saved it also signs (with a simulated signer: the
+mock has none) and uploads the ticked ECM documents and checks that IREPS lists them on the bill.
+The mock serves `save.php` and `uploadBillDocuments.do`; signing from the panel needs the real
 IREPS signer.
 
 ---

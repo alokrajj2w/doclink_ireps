@@ -1554,11 +1554,6 @@ body[data-redownload="on"] .app-main > .save-to {
   color: var(--text);
   width: 100%;
 }
-.bill-upload-doc {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
 .bill-manual {
   display: grid;
   gap: 8px;
@@ -1611,13 +1606,13 @@ body[data-redownload="on"] .app-main > .save-to {
   color: var(--warning);
   overflow-wrap: anywhere;
 }
-.bill-doc-saved .bill-item-title {
+/* step 5: a document on the bill, and one the bill may need that DocLink could not upload */
+.bill-doc-on-bill .bill-item-title {
   color: var(--success);
 }
 .bill-doc-missing .bill-item-title,
-.bill-doc-invalid .bill-item-title,
-.bill-doc-too-large .bill-item-title,
-.bill-doc-failed .bill-item-title {
+.bill-doc-failed .bill-item-title,
+.bill-doc-skipped .bill-item-title {
   color: var(--danger);
 }
 .bill-review {
