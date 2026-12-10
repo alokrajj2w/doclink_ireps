@@ -97,7 +97,7 @@
                 <fieldset class="field">
                   <legend class="field-label">Range</legend>
                   <label class="radio"><input type="radio" name="opt-range" value="last90Days" checked> Last 90 Days</label>
-                  <label class="radio"><input type="radio" name="opt-range" value="dateRange"> Select Date</label>
+                  <label class="radio"><input type="radio" name="opt-range" value="dateRange"> Custom date range</label>
                   <div class="date-row" id="date-row">
                     <label class="field"><span class="field-label">From</span><input type="date" id="opt-date-from"></label>
                     <label class="field"><span class="field-label">To</span><input type="date" id="opt-date-to"></label>
@@ -181,11 +181,11 @@
         <form id="recon-login-form" class="form" autocomplete="on">
           <label class="field">
             <span class="field-label">Email</span>
-            <input id="recon-email" type="email" name="email" autocomplete="username" required spellcheck="false">
+            <input id="recon-email" type="email" name="email" autocomplete="username" required spellcheck="false" placeholder="name@company.com">
           </label>
           <label class="field">
             <span class="field-label">Password</span>
-            <input id="recon-password" type="password" name="password" autocomplete="current-password" required>
+            <input id="recon-password" type="password" name="password" autocomplete="current-password" required placeholder="Enter your password">
           </label>
           <button id="btn-recon-sign-in" class="btn btn-primary" type="submit">Sign in</button>
         </form>
@@ -219,7 +219,7 @@
         <ul class="redownload-list" id="redownload-list"></ul>
         <label class="redownload-remember" id="redownload-remember" hidden>
           <input type="checkbox" id="redownload-remember-box" checked>
-          <span>Same answer for the rest of this run</span>
+          <span>Apply this choice to the rest of this run</span>
         </label>
         <button id="btn-redownload-skip" class="btn btn-primary" type="button">Skip them, download only new files</button>
         <button id="btn-redownload-again" class="btn btn-secondary" type="button" disabled>Download selected again</button>
@@ -273,11 +273,11 @@
             <div class="options-body">
               <label class="field">
                 <span class="field-label">Railway</span>
-                <select id="ma-rly"><option value="-1">All</option></select>
+                <select id="ma-rly"><option value="-1">All railways</option></select>
               </label>
               <label class="field">
-                <span class="field-label">PO Number (optional)</span>
-                <input id="ma-po" type="text" autocomplete="off" placeholder="Search one PO only">
+                <span class="field-label">PO number (optional)</span>
+                <input id="ma-po" type="text" autocomplete="off" placeholder="Enter a PO number to search only that PO">
               </label>
             </div>
           </details>
@@ -312,7 +312,7 @@
 
           <div class="doc-toolbar">
             <label class="doc-select-all"><input type="checkbox" id="ma-select-all"> <span id="ma-select-all-label">Select all</span></label>
-            <input id="ma-filter" type="search" placeholder="Filter by MA, PO, unit…" autocomplete="off">
+            <input id="ma-filter" type="search" placeholder="Filter by MA number, PO number or unit" autocomplete="off">
           </div>
 
           <ul id="ma-list" class="doc-list"></ul>
@@ -346,8 +346,8 @@
         <button id="btn-po-ic-batch-open" class="btn btn-link" type="button">Download POs / ICs by date, or ICs from notifications &rarr;</button>
 
         <label class="field">
-          <span class="field-label">PO Number</span>
-          <input id="po-ic-number" type="text" autocomplete="off" placeholder="e.g. 27253922100240">
+          <span class="field-label">PO number</span>
+          <input id="po-ic-number" type="text" autocomplete="off" placeholder="Enter PO number">
         </label>
 
         <section class="doc-results">
@@ -514,7 +514,7 @@
               <select id="downloads-destination">
                 <option value="">All</option>
                 <option value="local">Local</option>
-                <option value="ecm">ECM (all sites)</option>
+                <option value="ecm">ECM (Hosur and Rohtak)</option>
                 <option value="ecm:hosur">ECM - Hosur</option>
                 <option value="ecm:rohtak">ECM - Rohtak</option>
                 <option value="s3">S3</option>
@@ -522,12 +522,12 @@
             </label>
             <label class="field">
               <span class="field-label">Document type</span>
-              <select id="downloads-type"><option value="">All</option></select>
+              <select id="downloads-type"><option value="">All types</option></select>
             </label>
           </div>
           <label class="downloads-all" id="downloads-all-wrap" hidden>
             <input type="checkbox" id="downloads-all">
-            <span>All users (admin)</span>
+            <span>Show all users (admin)</span>
           </label>
           <button id="btn-downloads-refresh" class="btn btn-primary downloads-refresh" type="button">Refresh</button>
           <div id="downloads-error" class="result result-error" hidden>
@@ -678,7 +678,7 @@
           </div>
           <label class="field">
             <span class="field-label">Tender Number (optional)</span>
-            <input id="letter-tender-no" type="text" autocomplete="off" spellcheck="false">
+            <input id="letter-tender-no" type="text" autocomplete="off" spellcheck="false" placeholder="Enter tender number">
             <span class="field-hint">Letters and tabulations only; tabulations also without dates</span>
           </label>
         </div>
@@ -813,7 +813,7 @@
           <h3 class="section-heading">1. Receipt</h3>
           <label class="field">
             <span class="field-label">PO Number</span>
-            <input id="bill-po" type="text" autocomplete="off" maxlength="30" placeholder="leave blank for the last 180 days">
+            <input id="bill-po" type="text" autocomplete="off" maxlength="30" placeholder="Please enter PO number">
           </label>
           <button id="btn-bill-search" class="btn btn-primary" type="button">
             <span class="btn-spinner" aria-hidden="true"></span>
@@ -871,7 +871,7 @@
             <button id="btn-bill-forget" class="btn btn-secondary" type="button" disabled>Start fresh for this receipt</button>
           </div>
           <label class="bill-confirm" id="bill-ack-row" hidden><input type="checkbox" id="bill-ack"> I have read the warnings above</label>
-          <label class="bill-confirm"><input type="checkbox" id="bill-confirm"> The values are right. Create the bill in IREPS - the header cannot be changed afterwards.</label>
+          <label class="bill-confirm"><input type="checkbox" id="bill-confirm"> I confirm the values are correct. Create the bill in IREPS (the header cannot be changed afterwards).</label>
           <button id="btn-bill-create" class="btn btn-primary" type="button" disabled>
             <span class="btn-spinner" aria-hidden="true"></span>
             <span class="btn-label">Create draft bill in IREPS</span>
@@ -953,20 +953,20 @@
         <fieldset class="field">
           <legend class="field-label">Range</legend>
           <label class="radio"><input type="radio" data-role="range" value="last180Days" checked> Last 180 Days</label>
-          <label class="radio"><input type="radio" data-role="range" value="dateRange"> Select Date</label>
+          <label class="radio"><input type="radio" data-role="range" value="dateRange"> Date range</label>
           <div class="date-row" data-role="date-row" hidden>
             <label class="field"><span class="field-label">From</span><input type="date" data-role="date-from"></label>
             <label class="field"><span class="field-label">To</span><input type="date" data-role="date-to"></label>
           </div>
-          <label class="radio"><input type="radio" data-role="range" value="poNumber"> PO No.</label>
+          <label class="radio"><input type="radio" data-role="range" value="poNumber"> PO number</label>
           <div class="po-row" data-role="po-row" hidden>
-            <input type="text" data-role="po" autocomplete="off" maxlength="30" placeholder="PO number" aria-label="PO number">
+            <input type="text" data-role="po" autocomplete="off" maxlength="30" placeholder="Enter PO number" aria-label="PO number">
           </div>
           <p class="field-hint">Date range must be within 180 days.</p>
         </fieldset>
         <label class="field">
           <span class="field-label">Railway</span>
-          <select data-role="rly"><option value="-1">All</option></select>
+          <select data-role="rly"><option value="-1">All railways</option></select>
         </label>
         <label class="field">
           <span class="field-label">File format</span>

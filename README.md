@@ -130,7 +130,7 @@ corrected, reconciled or inferred.
 |---|---|---|
 | UI | `popup/popup.html`, `popup.css`, `popup.js` | Rendered in Chrome's side panel (docked right, full height; the toolbar icon toggles it). Each tab has its own DocLink panel: Chrome hides it when you switch to another tab and restores it, as it was, when you return; tabs where you never opened it show nothing. DocLink's tools appear only while the panel's tab is on the portal `config.json` targets (mock on `localhost:8765`, or `www.ireps.gov.in`). Opened on any other page, it shows a "Go to IREPS and log in" page (its Open IREPS button loads IREPS in that same tab), the other portal gets a "switch target" hint, IREPS at its other address (`ireps.gov.in`, the same login) gets an "Open IREPS at www.ireps.gov.in" hint (section 5), and a config URL missing from `host_permissions` is reported as a configuration error. No IREPS request is made from a non-IREPS tab. Rule: `utils/url-scope.js`, view: `popup/popup-gate.js`. Download cards (Bill Status, CRN), connection indicator, progress, results, login-required view, the *Upload* card (Upload Bill to IREPS, section 20) |
 | Logging | `utils/logger.js` | Redacted, time-stamped log of every step, request, download and error from the service worker, panel and parser; last 1000 entries stored (emptied when a build is loaded) and mirrored into the side panel's console (Inspect). `doclinkLog.dump() / download() / clear()` in that console. See TESTING.md, "The DocLink log" |
-| UI (PO Search) | `popup/popup-documents.js` | CRN and R-NOTE cards on the main screen, each like the Bill Status card: Search options (Last 180 Days / Select Date / PO No., Railway, file format), Download, progress and errors in the card, result in the bottom panel |
+| UI (PO Search) | `popup/popup-documents.js` | CRN and R-NOTE cards on the main screen, each like the Bill Status card: Search options (Last 180 Days / Date range / PO number, Railway, file format), Download, progress and errors in the card, result in the bottom panel |
 | Orchestration | `background/service-worker.js` | Runs the workflow, tracks job state, relays progress to the popup |
 | DOM parsing | `background/offscreen.html`, `offscreen.js` | Offscreen document that owns `DOMParser` (service workers have none) |
 | Networking | `services/ireps-api.js` | All IREPS URLs, the two `viewBills.do` requests, form-field constants, date-range validation, error codes |
@@ -1208,9 +1208,11 @@ tender number (`groupDocumentQuery`); a PDF already in it under the same file na
 not added again. A tender date the document lacks is filled in. In a full run the
 attachments go to the ECM only after the tender PDF, so the tender PDF is the main
 file. The download check does not look these up in the ECM (a shared title says
-nothing about one PDF); the upload finds a PDF by its name. **Direct ECM only:** the
-Recon gateway cannot add attachments, so with `ecmBackendAws: true` these PDFs are
-saved locally (`ECM_REJECTED`) until the gateway learns it. Documents uploaded before
+nothing about one PDF); the upload finds a PDF by its name. **Through the Recon
+gateway** (`ecmBackendAws: true`) each of these PDFs is posted like any other
+document, with the tender document's title, and the gateway files it in that one
+document (the kinds its `document_kinds.toml` marks `grouped = true`). Up to 1.7.7
+DocLink refused them there and saved them locally (`ECM_REJECTED`). Documents uploaded before
 this change keep their old titles; an old `<tender no> - NIT` document becomes the
 one new attachments go into.
 
@@ -1566,7 +1568,7 @@ and scheduled, IC / PO / MA and every tender document, uploads, the
 |---|---|---|
 | MA, PO, IC (single) | yes (an IC Retry is not re-checked) | yes |
 | PO by date, IC from notifications | yes (a retry is not re-checked) | yes |
-| Tender documents (all categories, jobs and single tender) | yes, one question per run: *Same answer for the rest of this run* | yes |
+| Tender documents (all categories, jobs and single tender) | yes, one question per run: *Apply this choice to the rest of this run* | yes |
 | Correspondence | its own "already saved / Download again" (unchanged) | yes |
 | Bill Status, CRN, R-NOTE | yes: the **same rows** (a SHA-256 of the format and the rows IREPS returned) already downloaded to the same destination -> "not saved again" unless you choose to; new or changed rows make a new file | yes (`s3` under ECM / S3) |
 
@@ -1611,9 +1613,9 @@ and "already there" when the ECM already had it, or **S3**). It opens on the **l
 downloads**, in a **Day** dropdown with each day's count ("Mon 30/11/2026 · 21 downloads"; on a Monday after a
 weekend: Monday, Friday, Thursday; the foot of its list says only those days are listed there), found by asking the log for each day back from today (14 days at most, one row each); the newest day is
 shown, and **Other dates** gives a From - To range instead. Filters (the days are counted with them):
-**Location** (All, Local, ECM - all sites, ECM -
+**Location** (All, Local, ECM (Hosur and Rohtak), ECM -
 Hosur, ECM - Rohtak, S3) and **Document type**; 50 rows at a time with **Load
-more**. An admin also gets **All users**, which adds each row's user under the
+more**. An admin also gets **Show all users**, which adds each row's user under the
 file name. It reads `GET /api/doclink/downloads` (`destination`, `site`,
 `doc_type`, `from`, `to`; `popup/popup-downloads.js`). When the Recon Engine
 cannot be reached it says "Download log unavailable"
@@ -1624,7 +1626,7 @@ time; a day picked (or Other dates) stays while it is open (Refresh, filters).
 **Download Excel** (under the count, shown when there are rows) saves what the table shows, every page of it with the
 same day or dates and filters, as `DocLink_saved_files_<day>.xlsx` (or `<from>_to_<to>`) in Downloads, one sheet
 "Saved files": Date, Time (hh:mm:ss), Type, File, IREPS account, Location (Local, ECM, S3), ECM site, ECM folder
-(the full path), Note ("already in the ECM, not stored twice") and, with All users, User. Every cell is text, as
+(the full path), Note ("already in the ECM, not stored twice") and, with Show all users, User. Every cell is text, as
 the log gives it (`utils/xlsx-writer.js`), for matching by hand. It reads 50 rows at a time, 5,000 at most; when there
 are more, the button says so (pick fewer dates). A log that does not answer is said as the table says it.
 
@@ -1860,7 +1862,7 @@ So:
   `tenderNumber` and `tenderDate` (section 16): the Financial Tabulation as the
   tender's grouped `<tender no> - Financial Tabulation` document (type `vft`,
   "View Financial Tabulation"; every Financial Tabulation PDF of the tender in
-  it; direct ECM only, like the NIT and LOA), the Commercial one as `vct`. Up to
+  it), the Commercial one as `vct`. Up to
   1.7.9 the grouped document was `<tender no> - Result` (type `tenderResult`,
   "Tender Result"), a type the PROD ECM does not have; documents stored that way
   stay as they are. The Recon gateway's `document_kinds.toml` must mark `vft`
@@ -2003,7 +2005,11 @@ bill; each one's outcome shows as it ends. A document whose description is on
 the bill already (IREPS's list, or DocLink's record of what it added,
 `documents` in the receipt's store entry) is never sent again. When the signer
 cannot be reached or a write fails, the run stops at that document; the ones
-before it stay on the bill. A document ECM does not have is attached in IREPS by
+before it stay on the bill. Through the Recon gateway (`ecmBackendAws: true`) a
+document's PDF has 5 minutes to arrive, the answer and the whole file (the user's
+choice, 10 Dec 2026; up to 1.8.4 it had no limit): one that does not arrive in
+time stops the run there with "ECM not available" (no complete answer within 300
+seconds), before anything of it reaches IREPS. A document ECM does not have is attached in IREPS by
 hand. **Look in ECM again** (shown when ECM could not be read or a needed
 document is missing) only reads ECM.
 
@@ -2153,7 +2159,7 @@ Status, CRN and R-NOTE once a morning; MA, POs and ICs every hour, each run fetc
 * This block is the one documented exception to "no new config.json keys" (asked for on 2026-11-16).
 
 **Schedules** are kept in the Recon Engine per IREPS account and type (`/api/doclink/schedules`): a daily
-window (IST), how often it runs (**once a day**, or once per period: every 30 min / hour / 2 hours / 3 hours), a
+window (IST), how often it runs (**Once a day**, or once per period: Every 30 minutes / Every hour / Every 2 hours / Every 3 hours), a
 retry interval for a run that has not happened yet (10 / 15 / 30 / 60 min), weekdays (default every day) and a
 look-back in days (the date range a run searches: MA / PO / IC 2).
 
@@ -2172,8 +2178,8 @@ schedule starts with these timings:
 
 Admins (`doclink.schedule.manage`) edit them in the panel's **Scheduled downloads** view (clock icon in the
 header). Each type is a box like the panel's other option boxes, its title line showing the timing ("09:00-10:00 ·
-once a day") or "Off" / "Not scheduled"; opened, it holds On / Off, From and To (hour and minute dropdowns, IST),
-Runs, Retry, Look back (a fixed "Last 90 days" for Bill Status, CRN and R-NOTE, and "Last 5 closing days" for
+Once a day") or "Off" / "Not scheduled"; opened, it holds On / Off, From and To (hour and minute dropdowns, IST),
+Runs, Retry interval, Look back (a fixed "Last 90 days" for Bill Status, CRN and R-NOTE, and "Last 5 closing days" for
 Tabulations) and the days, with **Save** and
 **Delete** (or **Add schedule**). A new schedule can be added only for a type this DocLink runs
 (tender types only with `schedular_phase2` on), and an existing schedule of any type stays editable. The view is

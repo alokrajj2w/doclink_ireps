@@ -336,7 +336,7 @@ The document type is `InvoiceCertificate`, with metadata in `InvoiceCertificateS
 | Financial Tabulation | `tenderResult` | same | `<T> - Result` | ✔ |
 | Commercial Tabulation | `vct` | same | `<T> - Commercial Tabulation` | |
 
-**Grouped kinds** hold one document per tender. The first PDF becomes `file:content`; later PDFs are appended to `files:files` with Nuxeo `Blob.AttachOnDocument`, without re-sending existing files. Grouped kinds work in direct ECM mode only; the gateway can't attach files yet.
+**Grouped kinds** hold one document per tender. The first PDF becomes `file:content`; later PDFs are appended to `files:files` with Nuxeo `Blob.AttachOnDocument`, without re-sending existing files. Through the Recon gateway (since 1.7.8) each PDF is posted with the document's title, and the gateway files it in that document.
 
 ### 7.3 Direct Nuxeo integration (`services/ecm-direct.js`)
 

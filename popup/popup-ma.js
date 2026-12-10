@@ -19,7 +19,7 @@ import { MESSAGE_TYPES, MA_STAGES, describeError, asDescribedError } from "../ut
 import { ECM_OUTCOME, describeEcmOutcome, summariseEcm } from "../services/ecm-service.js";
 import { describeSkip, skipChipText } from "../services/download-log.js";
 import { toIrepsDate, localIsoDate } from "../utils/dates.js";
-import { fillSelect, noteBackgroundRun, backgroundRunText, irepsAnswered } from "./popup-common.js";
+import { fillSelect, relabelOption, ALL_RAILWAYS_LABEL, noteBackgroundRun, backgroundRunText, irepsAnswered } from "./popup-common.js";
 import { isOwnRun } from "./popup-gate.js";
 
 const $ = (id) => document.getElementById(id);
@@ -114,7 +114,7 @@ function syncDateRows() {
 }
 
 function populateRailways(railways) {
-  if (fillSelect(el.rly, railways, ALL_RAILWAYS)) syncDateRows();
+  if (fillSelect(el.rly, relabelOption(railways, ALL_RAILWAYS, ALL_RAILWAYS_LABEL), ALL_RAILWAYS)) syncDateRows();
 }
 
 function setSearchBusy(busy, label) {

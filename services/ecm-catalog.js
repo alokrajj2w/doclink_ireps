@@ -55,7 +55,7 @@ const TENDER_FIELDS = Object.freeze({ fields: ["tender_number", "tender_date"], 
 const tenderKind = (code, extra = {}) => Object.freeze({ ...TENDER_FIELDS, code, title: `{tender_number} - ${code}`, ...extra });
 // One ECM document per tender, titled "<tender no> - <code>": the first PDF is its main file
 // (file:content), every later one an attachment (files:files), told apart by file name.
-// Direct ECM only (services/ecm-direct.js); the Recon gateway cannot add attachments yet.
+// Direct ECM: services/ecm-direct.js adds each later PDF; through the Recon gateway, the gateway does.
 const groupKind = (code, extra = {}) => tenderKind(code, { group: true, ...extra });
 
 /**

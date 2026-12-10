@@ -225,8 +225,8 @@ Open **Search options** in the popup (above the Download button).
 | Option | Expected |
 |---|---|
 | Railway Zone = ICF (list comes from the IREPS page, 35 entries) | Mock log shows `zone=13 searchRange=3`; PDF filter "Railway Zone: ICF" |
-| Select Date, From 01/08/2026 To 31/08/2026 | Mock log shows `searchRange=2 dateFrom=01/08/2026 dateTo=31/08/2026` |
-| Select Date, range longer than 180 days | Popup shows **Invalid search options** before any request is sent |
+| Custom date range, From 01/08/2026 To 31/08/2026 | Mock log shows `searchRange=2 dateFrom=01/08/2026 dateTo=31/08/2026` |
+| Custom date range, longer than 180 days | Popup shows **Invalid search options** before any request is sent |
 | Open the Railway Zone list (Chrome 135 or later) | The list opens in DocLink's style: white rounded panel, the chosen zone in teal, a pale teal row under the mouse. Chrome 116-134 shows its own list |
 
 ### C5. Test: download twice (Acceptance Test 8)
@@ -414,11 +414,11 @@ the CRN result table.
 1. Make sure the mock shows "Logged in" and scenario `auto`.
 2. Open DocLink. The *Download IREPS CRN* card looks like the Bill Status
    card: a collapsed **Search options** line reading "Last 180 Days, All
-   Railways · Excel". Expand it: Range (Last 180 Days / Select Date / PO
-   No.), Railway and File format. The Railway list is filled from the mock's
-   PO Search page the first time options are opened (All, Banaras Locomotive
+   Railways · Excel". Expand it: Range (Last 180 Days / Date range / PO
+   number), Railway and File format. The Railway list is filled from the mock's
+   PO Search page the first time options are opened (All railways, Banaras Locomotive
    Works, … 41 entries), and the R-NOTE card gets the same list.
-3. Click **Download CRN** in the card (defaults: All, Last 180 Days, Excel).
+3. Click **Download CRN** in the card (defaults: All railways, Last 180 Days, Excel).
    Progress and any error appear inside the CRN card.
 
 Expected:
@@ -464,7 +464,7 @@ Open the workbook and check:
 6. Close the panel during a `slow` **Download CRN** and reopen it: the CRN
    card shows the progress again, and the file is saved even though the
    panel was closed.
-7. Select Date without dates, or PO No. without a number, then Download:
+7. Date range without dates, or PO number without a number, then Download:
    the card shows **Invalid search options** with the reason; nothing is sent.
 8. Click **Download CRN** and immediately **Download R-NOTE**: the R-NOTE
    card shows **Download Already Running** (one PO Search download at a
@@ -644,7 +644,7 @@ node test/mock/switch-target.mjs status
    - `----` / `NA` show as "-",
    - RETURNED bills carry their Reason For Return, PAYMENT MADE bills their
      Recovery Details lines.
-7. Try **Search options** → Railway Zone = one zone, and Select Date with a
+7. Try **Search options** → Railway Zone = one zone, and Custom date range with a
    range inside 180 days; compare with the same search on the portal.
 8. Log out of IREPS, click Download again: expect **IREPS login required**
    and no PDF.
@@ -910,9 +910,9 @@ End to end, with the mock portal and a local Recon Engine:
 2. `node test/mock/mock-ireps-server.mjs`, `node test/mock/switch-target.mjs mock`, then load DocLink in **two Chrome
    profiles**, signed in to the Recon Engine as A and B.
 3. As admin, open **Scheduled downloads** (clock icon). A new schedule starts from the defaults (Bill Status
-   09:00-10:00, once a day, retry every 10 min; ICs every hour 09:00-18:00, retry every 15 min). Add Bill Status
-   with a window from now to now + 45 min, and ICs from notifications with a window from now to now + 2 h, runs
-   every 30 min. With `schedular_phase2` off, the list offers no tender type. Before its window a slot reads
+   09:00-10:00, Once a day, Retry interval Every 10 minutes; ICs Every hour 09:00-18:00, Retry interval Every 15 minutes). Add Bill Status
+   with a window from now to now + 45 min, and ICs from notifications with a window from now to now + 2 h, Runs
+   Every 30 minutes. With `schedular_phase2` off, the list offers no tender type. Before its window a slot reads
    "Scheduled HH:MM-HH:MM"; inside it, "Due HH:MM-HH:MM, not run yet". Narrow the side panel as far as it goes:
    every field of an opened schedule box stays inside the panel, and Add schedule / Save / Delete are buttons that
    show a spinner until the Recon Engine answers. Bill Status, CRN and R-NOTE show "Date range: Last 90 days" and no

@@ -349,12 +349,12 @@ export const DOC_TYPE_LABEL = Object.freeze({
   corrigendum: "Corrigendum",
   my_offer: "My Offer",
   negotiation: "Negotiation letter",
-  counter_offer: "Counter offer",
+  counter_offer: "Counter Offer",
   loa: "LOA",
   correspondence: "Correspondence",
   pending_correspondence: "Pending correspondence",
-  financial_tabulation: "Financial tabulation",
-  commercial_tabulation: "Commercial tabulation"
+  financial_tabulation: "Financial Tabulation",
+  commercial_tabulation: "Commercial Tabulation"
 });
 
 /* -------------------------------------------------------------------------- */

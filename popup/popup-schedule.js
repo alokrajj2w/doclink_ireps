@@ -31,11 +31,11 @@ const HOURS = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0"));
 const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
 /** repeat_every_minutes choices: null runs once a day, a number once per period of that length. */
 const REPEATS = [
-  [null, "once a day"],
-  [30, "every 30 min"],
-  [60, "every hour"],
-  [120, "every 2 hours"],
-  [180, "every 3 hours"]
+  [null, "Once a day"],
+  [30, "Every 30 minutes"],
+  [60, "Every hour"],
+  [120, "Every 2 hours"],
+  [180, "Every 3 hours"]
 ];
 // the Recon Engine's defaults (schedules.py LOOKBACK_DEFAULT); tabulations go by closing date and appear days later,
 // and always search the last 5 days (run-details.js ALWAYS_LOOKBACK): their look-back is not editable, nor is that of
@@ -512,10 +512,10 @@ async function whileBusy(busyButton, buttons, request) {
   }
 }
 
-/** A saved schedule's timing for its box's summary line: ["09:00-10:00", "once a day"]. */
+/** A saved schedule's timing for its box's summary line: ["09:00-10:00", "Once a day"]. */
 function timingParts(s) {
   const repeat = REPEATS.find(([m]) => m === (s.repeat_every_minutes ?? null));
-  return [`${s.window_start}-${s.window_end}`, repeat ? repeat[1] : `every ${s.repeat_every_minutes} min`];
+  return [`${s.window_start}-${s.window_end}`, repeat ? repeat[1] : `Every ${s.repeat_every_minutes} minutes`];
 }
 
 /**
@@ -564,11 +564,11 @@ function editor(type, schedule) {
   const repeat = s.repeat_every_minutes ?? null;
   for (const [m, text] of REPEATS) runs.append(Object.assign(document.createElement("option"), { value: m === null ? "" : String(m), textContent: text, selected: m === repeat }));
   const every = document.createElement("select");
-  for (const m of INTERVALS) every.append(Object.assign(document.createElement("option"), { value: String(m), textContent: `every ${m} min`, selected: m === s.check_every_minutes }));
+  for (const m of INTERVALS) every.append(Object.assign(document.createElement("option"), { value: String(m), textContent: `Every ${m} minutes`, selected: m === s.check_every_minutes }));
   const lookback = Object.assign(document.createElement("input"), { type: "number", min: "1", max: "180", value: String(s.lookback_days) });
   const fields = document.createElement("div");
   fields.className = "schedule-fields";
-  fields.append(group("From", from.element), group("To", to.element), field("Runs", runs), field("Retry", every));
+  fields.append(group("From", from.element), group("To", to.element), field("Runs", runs), field("Retry interval", every));
   if (FIXED_LOOKBACK[type]) {
     // Bill Status, CRN and R-NOTE always search the last 90 days: shown, not editable
     const range = type === "billStatus" ? 'Last 90 days (IREPS "Last 90 Days")' : "Last 90 days, up to today";

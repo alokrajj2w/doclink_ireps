@@ -1732,6 +1732,8 @@ export async function runBillUploadTests({ test, assert, eq, rejects, fixture })
       const base = { step: "receipts", busy: false, running: null, message: "", poNo: rA.poNo, receipts: [rA, rB], warnings: [], receiptKey: null, invoiceMode: "manual", invoice: null, bill: null, documents: null, error: null };
       show(base);
       const radio = (key) => Array.from(view.querySelectorAll('input[name="bill-receipt"]')).find((r) => r.value === key);
+      // each receipt's line, as worded in the UI text review of 10 Dec 2026 (IN31)
+      eq(radio(rA.key).closest("label").querySelector(".bill-item-title").textContent, `CRN ${rA.receiptNo} · PO ${rA.poNo} / Sr. ${rA.poSr}`);
       const choose = (key) => {
         radio(key).checked = true;
         radio(key).dispatchEvent(new Event("change"));

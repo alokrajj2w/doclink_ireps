@@ -3,7 +3,7 @@
  *
  * Each document type has its own card on the main screen, laid out like the
  * Bill Status card: a collapsible "Search options" section (the IREPS PO
- * Search controls: Last 180 Days / Select Date / PO No., Railway, and the
+ * Search controls: Last 180 Days / Date range / PO number, Railway, and the
  * export file format), a Download button that starts right away, and the
  * progress and error display inside the card. The card body comes from
  * <template id="tpl-doc-card"> in popup.html; one controller per card.
@@ -30,7 +30,7 @@ import { SEARCH_PO_DOCUMENT_TYPES, SEARCH_PO_CRITERIA } from "../services/search
 import { SAVE_DESTINATION, describeIngestStats } from "../services/recon-service.js";
 import { describeSkip } from "../services/download-log.js";
 import { toIrepsDate } from "../utils/dates.js";
-import { fillSelect, noteBackgroundRun, backgroundRunText } from "./popup-common.js";
+import { fillSelect, relabelOption, ALL_RAILWAYS_LABEL, noteBackgroundRun, backgroundRunText } from "./popup-common.js";
 import { isOwnRun } from "./popup-gate.js";
 
 const ALL_RAILWAYS = "-1";
@@ -174,7 +174,7 @@ class DocumentCard {
 
   /** Fill the railway list from the IREPS PO Search form (values come from the page, never hard-coded). */
   setRailways(list) {
-    if (fillSelect(this.el.rly, list, ALL_RAILWAYS)) this.updateSummary();
+    if (fillSelect(this.el.rly, relabelOption(list, ALL_RAILWAYS, ALL_RAILWAYS_LABEL), ALL_RAILWAYS)) this.updateSummary();
   }
 
   setBusy(busy, text) {

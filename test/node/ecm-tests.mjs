@@ -1,15 +1,17 @@
 // Tests for the ECM clients that the browser suite cannot run (review M15, M16):
 //   - a response body that stalls: the deadline (utils/http.js fetchWithDeadline) must end it, in direct mode
-//     (services/ecm-direct.js); headless Chrome's --virtual-time-budget stops the clock while a stream read is
-//     pending, so this needs real timers;
+//     (services/ecm-direct.js) and for a bill document read through the gateway (gatewayFetchBillDocument);
+//     headless Chrome's --virtual-time-budget stops the clock while a stream read is pending, so this needs
+//     real timers;
 //   - uploads from two JS contexts (the service worker and a panel) never overlap: the Web Lock in
 //     services/ecm-service.js uploadToEcm. Two module instances of ecm-service.js stand for the two contexts.
 //   node --test test/node/ecm-tests.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { uploadToEcm, EcmError, ECM_ERROR } from '../../services/ecm-service.js';
+import { uploadToEcm, gatewayFetchBillDocument, BILL_DOCUMENT_TIMEOUT_MS, EcmError, ECM_ERROR } from '../../services/ecm-service.js';
 import { uploadToNuxeo, searchEcm, resetEcmDirectState } from '../../services/ecm-direct.js';
 import { applyEcmConfig } from '../../services/ecm-config.js';
+import { applyReconConfig, loadReconConfig } from '../../services/recon-service.js';
 
 const NUXEO = 'http://ecm.test:8080';
 const hostPermissions = [`${NUXEO}/*`];
@@ -109,5 +111,63 @@ test('ECM (M16): uploads from two contexts never overlap inside the extension (W
     assert.equal(await run(), 1, 'with it, one request at a time across both');
   } finally {
     delete globalThis.location;
+  }
+});
+
+/** The Recon Engine's ECM gateway ("ecmBackendAws": true), where Upload Bill reads a bill document's PDF. */
+const GATEWAY = 'http://localhost:8000';
+async function gateway() {
+  await loadReconConfig(); // first, so the address below is the one used
+  applyReconConfig({ reconBaseUrl: GATEWAY });
+}
+
+/** A gateway that never answers, or sends the first bytes of a PDF and then stops; each ends only when the request's signal aborts it (as a real fetch does). */
+function silent(init) {
+  return new Promise((resolve, reject) => {
+    if (init.signal) init.signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+  });
+}
+function stalledPdf(init) {
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('%PDF-1.7\n'));
+      if (init.signal) init.signal.addEventListener('abort', () => controller.error(new DOMException('The operation was aborted.', 'AbortError')));
+    },
+  }), { status: 200, headers: { 'Content-Type': 'application/pdf' } });
+}
+
+test('ECM gateway, Upload Bill: a bill document\'s PDF is read with the Recon sign-in cookie, never from the browser cache, under a deadline, and named as the gateway names it', async () => {
+  await gateway();
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET', credentials: init.credentials, cache: init.cache, deadline: Boolean(init.signal) });
+    return new Response(new Uint8Array([37, 80, 68, 70, 45]), { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': "attachment; filename*=UTF-8''Invoice%20INV-7.pdf" } });
+  };
+  const doc = await gatewayFetchBillDocument('d 1', { fetch });
+  assert.deepEqual([[...doc.bytes], doc.contentType, doc.filename], [[37, 80, 68, 70, 45], 'application/pdf', 'Invoice INV-7.pdf']);
+  assert.deepEqual(calls, [{ url: `${GATEWAY}/api/ecm/documents/d%201/content`, method: 'GET', credentials: 'include', cache: 'no-store', deadline: true }]);
+  const named = (headers) => gatewayFetchBillDocument('d-2', { fetch: async () => new Response(new Uint8Array(3), { status: 200, headers }) });
+  assert.equal((await named({ 'Content-Disposition': 'attachment; filename="IC 5.pdf"' })).filename, 'IC 5.pdf');
+  const unnamed = await named({});
+  assert.deepEqual([unnamed.bytes.length, unnamed.contentType, unnamed.filename], [3, 'application/octet-stream', 'd-2'], 'no name or type given: the document id, a plain file');
+});
+
+test('ECM gateway, Upload Bill: a bill document the gateway refuses keeps the gateway\'s reason when it is JSON, else its status', async () => {
+  await gateway();
+  const answer = (status, body, type) => ({ fetch: async () => new Response(body, { status, headers: { 'Content-Type': type } }) });
+  await assert.rejects(gatewayFetchBillDocument('d-1', answer(404, JSON.stringify({ detail: { error: 'NOT_FOUND', detail: 'no document d-1' } }), 'application/json')), (e) => e instanceof EcmError && e.code === ECM_ERROR.REJECTED && e.detail === 'no document d-1');
+  await assert.rejects(gatewayFetchBillDocument('d-1', answer(502, '<html><body>Bad Gateway</body></html>', 'text/html')), (e) => e instanceof EcmError && e.code === ECM_ERROR.UNAVAILABLE && e.detail === 'HTTP 502', 'an answer that is not JSON: its status');
+  await assert.rejects(gatewayFetchBillDocument('d-1', answer(401, '', 'text/plain')), (e) => e instanceof EcmError && e.code === ECM_ERROR.AUTH_REQUIRED);
+  await assert.rejects(gatewayFetchBillDocument('d-1', { fetch: async () => { throw new TypeError('Failed to fetch'); } }), (e) => e instanceof EcmError && e.code === ECM_ERROR.UNAVAILABLE && e.detail === `could not reach ${GATEWAY}`);
+});
+
+test('ECM gateway, Upload Bill: a bill document the gateway never sends, or stops sending halfway, ends at the deadline as ECM_UNAVAILABLE, not a hang (5 minutes; 150 ms here)', { timeout: 10000 }, async () => {
+  assert.equal(BILL_DOCUMENT_TIMEOUT_MS, 5 * 60 * 1000, 'the user\'s choice, 10 Dec 2026');
+  await gateway();
+  for (const [what, answer] of [['no answer', silent], ['half a PDF', stalledPdf]]) {
+    const started = Date.now();
+    await assert.rejects(gatewayFetchBillDocument('d-1', { fetch: async (url, init) => answer(init), timeoutMs: 150 }), (e) => e instanceof EcmError && e.code === ECM_ERROR.UNAVAILABLE && e.detail === 'no complete answer within 150 ms', what);
+    const took = Date.now() - started;
+    assert.ok(took >= 140 && took < 3000, `${what}: stopped at the deadline (${took} ms)`);
   }
 });

@@ -1230,7 +1230,7 @@ test('ECM: Save to Local (the default) never calls the ECM', async () => {
     assert.ok(savedNames().some((n) => n.endsWith('viewNitPdf_5569207.pdf')));
   });
 });
-test('ECM gateway: Save to ECM / S3 files the single-file tender documents in the Hosur folder; NIT, LOA and the Financial Tabulation (one document per tender, direct ECM only) and My Offer stay local', async () => {
+test('ECM gateway: Save to ECM / S3 sends every tender document to the gateway for the Hosur folder, NIT, LOA and the Financial Tabulation with their one-per-tender titles; only My Offer stays local', async () => {
   mk({ tenders: [FULL()], inbox: letters('29263265'), letterAsPdf: true, corres: CORRES });
   store['doclink.saveDestination'] = 'recon';
   await withEcm((p, n) => [201, { uid: `u-${n}`, path: `/FT/x/${n}`, title: p.title, site: 'hosur', deduplicated: false }], async (posts) => {
@@ -1238,22 +1238,29 @@ test('ECM gateway: Save to ECM / S3 files the single-file tender documents in th
     const c = r.categories;
     assert.equal(r.summary.failed, 0);
     const kinds = posts.reduce((m, p) => ({ ...m, [p.kind]: (m[p.kind] || 0) + 1 }), {});
-    assert.deepEqual(kinds, { extension: 2, nbsp: 2, co: 1, crp: 2, vct: 1 }, 'the gateway cannot add PDFs to a document: no nit / loi / vft is posted');
+    // the gateway files the grouped kinds itself (confirmed 10 Dec 2026): the tender PDF and its 4 attachments, the LOA, the Financial Tabulation
+    assert.deepEqual(kinds, { nit: 5, loi: 1, vft: 1, extension: 2, nbsp: 2, co: 1, crp: 2, vct: 1 }, 'every tender document but My Offer is posted');
     assert.deepEqual(posts.filter((p) => p.kind === 'vct').map((p) => p.title), ['29263265 - Commercial Tabulation']);
     assert.ok(posts.every((p) => p.account === '833' && p.unit === 'HOSUR' && p.fields.tender_number === '29263265' && p.credentials === 'include'));
     assert.ok(posts.every((p) => Object.keys(p.fields).join() === 'tender_number,tender_date' && p.fields.tender_date === '2026-11-09'), `the tender number and closing date: ${JSON.stringify(posts.map((p) => p.fields))}`);
-    assert.equal(new Set(posts.map((p) => p.title)).size, posts.length, 'every title is unique within the tender');
+    // grouped: each PDF carries its tender document's title; the tender PDF goes first (the attachments wait for it), so it is the main file
+    const nits = posts.filter((p) => p.kind === 'nit');
+    assert.ok(nits.every((p) => p.title === '29263265 - NIT'), JSON.stringify(nits.map((p) => p.title)));
+    assert.equal(nits[0].file, 'viewNitPdf_5569207.pdf');
+    assert.deepEqual(nits.slice(1).map((p) => p.file).sort(), ['5595304.pdf', '5595313.pdf', 'Annexure.pdf', 'drawing.zip'], 'the attachments keep their IREPS names');
+    assert.deepEqual(posts.filter((p) => p.kind === 'loi').map((p) => [p.title, p.file]), [['29263265 - LOA', 'LOA_29263265_1461928.pdf']], 'the letter id in the file name, so a later letter cannot clash with it');
+    assert.deepEqual(posts.filter((p) => p.kind === 'vft').map((p) => [p.title, p.file]), [['29263265 - Financial Tabulation', 'Financial_Tabulation_29263265.pdf']]);
+    const single = posts.filter((p) => !['nit', 'loi', 'vft'].includes(p.kind));
+    assert.equal(new Set(single.map((p) => p.title)).size, single.length, 'every single-file document\'s title is unique within the tender');
     const local = savedNames().map((x) => x.replace('DocLink/HOSUR/Tender_29263265/', ''));
     // nothing the gateway took is in Downloads; My Offer (no ECM kind) is, and no manifest file is
     assert.ok(local.includes('My_Offer/My_Offer_29263265.pdf') && !local.some((n) => /manifest/i.test(n)));
-    assert.ok(!local.some((n) => /^(Negotiation|Counter_Offers|Correspondence)\//.test(n)), local.join('\n'));
+    assert.ok(!local.some((n) => /^(NIT_and_Supporting_Documents|Advance_Acceptance_LOA|Tabulation|Negotiation|Counter_Offers|Correspondence)\//.test(n)), local.join('\n'));
     assert.ok(local.includes('Corrigenda/Corrigendum_02_29263265.html'), 'without Chrome printing, a corrigendum page keeps its original HTML locally');
-    // the grouped kinds: saved locally, with the reason
-    for (const want of ['NIT_and_Supporting_Documents/viewNitPdf_5569207.pdf', 'Advance_Acceptance_LOA/LOA_29263265.pdf']) assert.ok(local.includes(want), `missing ${want}`);
+    // the grouped kinds: in the ECM, not in Downloads
     for (const f of [c.tenderPdf.files[0], ...c.attachments.files, c.loa.files[0], c.financialTabulation.files[0]]) {
-      assert.deepEqual([f.ecm.status, f.ecm.code], ['failed', 'ECM_REJECTED'], f.fileName);
-      assert.match(f.ecm.detail, /need the direct ECM upload/);
-      assert.ok(f.relPath, `${f.fileName} is saved locally`);
+      assert.equal(f.ecm.status, 'stored', f.fileName);
+      assert.ok(!f.relPath, `${f.fileName} is not saved locally`);
     }
     assert.equal(c.myOffer.files[0].ecm, undefined);
     const co = posts.find((p) => p.kind === 'co');
@@ -1284,13 +1291,14 @@ test('ECM: when the ECM refuses or is down, each document is saved locally inste
   await withEcm((p) => (p.kind === 'crp' ? [400, { detail: { error: 'INVALID_INPUT', detail: 'crp requires tender_number' } }] : [502, { detail: { error: 'ECM_UPSTREAM_ERROR', detail: 'HTTP 500' } }]), async (posts) => {
     const r = await run();
     assert.equal(r.summary.failed, 0, 'nothing is lost');
-    assert.equal(posts.length, 8, 'the single-file kinds; NIT, LOA and the Financial Tabulation never reach the gateway');
+    assert.equal(posts.length, 15, 'every document is offered to the gateway, NIT, LOA and the Financial Tabulation too');
     const local = savedNames().map((x) => x.replace('DocLink/HOSUR/Tender_29263265/', ''));
     for (const want of ['NIT_and_Supporting_Documents/viewNitPdf_5569207.pdf', 'Advance_Acceptance_LOA/LOA_29263265.pdf', 'Correspondence/Correspondence_29263265_306789.pdf']) assert.ok(local.includes(want), `missing ${want}:\n${local.join('\n')}`);
     assert.ok(local.some((n) => /^Negotiation\//.test(n)), 'the gateway being down: saved locally');
     const crp = r.categories.correspondence.files[0];
     assert.deepEqual([crp.ecm.status, crp.ecm.code, crp.ecm.detail], ['failed', 'ECM_REJECTED', 'crp requires tender_number']);
     assert.equal(r.categories.negotiation.files[0].ecm.code, 'ECM_UNAVAILABLE');
+    assert.equal(r.categories.tenderPdf.files[0].ecm.code, 'ECM_UNAVAILABLE', 'the NIT too: saved locally because the gateway is down');
   });
 });
 test('ECM direct: with ecmBackendAws false every tender document goes straight to the Hosur TEST Tenders folder, NIT / LOA / Financial Tabulation as one document each with the PDFs inside, without the Recon sign-in', async () => {
@@ -1399,14 +1407,14 @@ test('ECM: letters by date go to the ECM with the tender number and the tender d
   await withEcm((p, n) => [201, { uid: `u-${n}`, path: '/x', title: p.title, site: 'hosur', deduplicated: false }], async (posts) => {
     const r = await jobs.downloadLettersByDate();
     assert.equal(r.summary.newLetters, 4);
-    assert.deepEqual(posts.map((p) => p.kind).sort(), ['co', 'nbsp', 'nbsp'], 'the LOA ("<T> - LOA", one document per tender) needs the direct ECM upload');
+    assert.deepEqual(posts.map((p) => p.kind).sort(), ['co', 'loi', 'nbsp', 'nbsp'], 'the LOA goes to the gateway too');
     const day = `${closing.getFullYear()}-${String(closing.getMonth() + 1).padStart(2, '0')}-${String(closing.getDate()).padStart(2, '0')}`;
     assert.ok(posts.filter((p) => p.kind === 'nbsp').every((p) => p.fields.tender_date === day), 'NEG1\'s closing date');
+    assert.deepEqual(posts.filter((p) => p.kind === 'loi').map((p) => [p.title, p.fields.tender_number, p.fields.tender_date]), [['LOA3 - LOA', 'LOA3', day]], 'the tender\'s "<T> - LOA" document, with LOA3\'s closing date');
     assert.deepEqual(posts.find((p) => p.kind === 'co').fields, { tender_number: 'GONE' }, 'a tender IREPS search does not find: no tender date, still uploaded');
     assert.ok(posts.every((p) => p.account === '833' && p.unit === 'HOSUR'));
     assert.ok(server.log.filter((l) => l.path === '/epsn/search/advancedSearch.do').length > 0, 'the tender is searched for its closing date (once per tender)');
-    assert.ok(!savedNames().some((n) => /\/(Negotiation|Counter_Offers)\//.test(n)), 'nothing that went to the ECM is in Downloads');
-    assert.ok(savedNames().some((n) => /\/Advance_Acceptance_LOA\//.test(n)), 'the LOA is saved locally instead');
+    assert.ok(!savedNames().some((n) => /\/(Negotiation|Counter_Offers|Advance_Acceptance_LOA)\//.test(n)), 'nothing that went to the ECM is in Downloads, the LOA included');
   });
 });
 test('ECM direct: an LOA letter found on a later day goes into the tender\'s "<T> - LOA" document as an attachment, with the tender date', async () => {

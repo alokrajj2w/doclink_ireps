@@ -1239,9 +1239,16 @@ export async function runSchedulerTests({ test, assert, eq }) {
       assert(card.scrollWidth <= card.clientWidth && sticking.length === 0, `nothing is pushed past the panel's edge: ${sticking.map((n) => `<${n.tagName.toLowerCase()} class="${n.className}"> "${n.textContent.trim().slice(0, 30)}"`).join(", ")}`);
 
       const summary = (i) => boxes()[i].querySelector("summary").textContent;
-      eq(summary(0), "Bill Status09:00-10:00 · once a day");
+      eq(summary(0), "Bill Status09:00-10:00 · Once a day");
       eq(summary(1), "CRNNot scheduled");
-      eq(summary(3), "MA copiesOff08:07-18:00 · every hour");
+      eq(summary(3), "MA copiesOff08:07-18:00 · Every hour");
+      // the dropdowns' wording from the UI text review of 10 Dec 2026 (IN24, IN25)
+      const optionTexts = (box, name) => {
+        const field = [...box.querySelectorAll(".field")].find((f) => f.querySelector(".field-label")?.textContent === name);
+        return field ? [...field.querySelectorAll("option")].map((o) => o.textContent).join("|") : `no field "${name}"`;
+      };
+      eq(optionTexts(boxes()[0], "Runs"), "Once a day|Every 30 minutes|Every hour|Every 2 hours|Every 3 hours");
+      eq(optionTexts(boxes()[0], "Retry interval"), "Every 10 minutes|Every 15 minutes|Every 30 minutes|Every 60 minutes");
       const buttons = [...host.querySelectorAll("#schedule-editors button")];
       assert(buttons.length > 0 && buttons.every((b) => b.classList.contains("btn") && !b.classList.contains("btn-link")), "Add schedule / Save / Delete are buttons, not links");
       eq(boxes()[0].querySelector(".btn-primary").textContent, "Save");

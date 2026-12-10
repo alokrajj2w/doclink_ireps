@@ -37,9 +37,14 @@ import { describeError } from "../utils/messages.js";
 import { RECON_CONFIG, loadReconConfig, reconConfigProblem, manifestHostPermissions, apiErrorDetail } from "./recon-service.js";
 import { loadEcmConfig, isDirectEcm } from "./ecm-config.js";
 import { uploadToNuxeo, findInFolder } from "./ecm-direct.js";
-import { isGroupedKind, matchFields } from "./ecm-catalog.js";
+import { matchFields } from "./ecm-catalog.js";
 
 const CHECK_TIMEOUT_MS = 30000;
+/**
+ * A bill document's PDF through the gateway (Upload Bill): 5 minutes for the answer and the whole file,
+ * the gateway reading it from the ECM first (the user's decision, 10 Dec 2026; up to 1.8.4 it had no limit).
+ */
+export const BILL_DOCUMENT_TIMEOUT_MS = 5 * 60 * 1000;
 /** The Web Lock that keeps ECM uploads one at a time across the service worker and every panel. */
 const UPLOAD_LOCK = "doclink.ecm.upload";
 
@@ -208,12 +213,13 @@ export function uploadToEcm(doc, deps = {}) {
 /**
  * One request to the Recon Engine's ECM gateway with one deadline over its headers and its body
  * (utils/http.js). A request that cannot be made or finished in time -> ECM_UNAVAILABLE.
+ * `read` is how the body is read (fetchWithDeadline): JSON, or "arrayBuffer" for a file.
  * @returns {Promise<{ response: Response, body: any }>}
  */
-async function gatewayRequest(url, init, timeoutMs, deps) {
+async function gatewayRequest(url, init, timeoutMs, deps, read = "json") {
   try {
     // never through the browser cache, as every direct ECM request (ecm-direct.js send)
-    return await fetchWithDeadline(url, { ...init, cache: "no-store" }, { timeoutMs, fetch: deps.fetch });
+    return await fetchWithDeadline(url, { ...init, cache: "no-store" }, { timeoutMs, fetch: deps.fetch, read });
   } catch (error) {
     logger.warn("ECM gateway unreachable", error);
     throw new EcmError(ECM_ERROR.UNAVAILABLE, { detail: error instanceof DeadlineError ? error.message : `could not reach ${new URL(url).origin}` });
@@ -241,8 +247,7 @@ async function uploadViaGateway(doc, deps) {
   const problem = reconConfigProblem(baseUrl, deps.hostPermissions || manifestHostPermissions(), ENDPOINT);
   if (problem) throw new EcmError(ECM_ERROR.NOT_CONFIGURED, { detail: problem });
   if (!Object.values(ECM_KIND).includes(doc.kind)) throw new Error(`Unsupported ECM kind: ${doc.kind}`);
-  // one document per tender with its PDFs as attachments: the gateway cannot add to a document yet
-  // if (isGroupedKind(doc.kind)) throw new EcmError(ECM_ERROR.REJECTED, { detail: `${doc.kind} documents (one per tender, PDFs as attachments) need the direct ECM upload (config.json "ecmBackendAws": false)` });
+  // grouped kinds (NIT, LOA, Financial Tabulation) too: the gateway files each PDF in the tender's one document
   const account = doc.account || {};
   if (!account.irepsAccountId && !account.operatingUnit) {
     throw new EcmError(ECM_ERROR.ACCOUNT_UNKNOWN, { detail: "the IREPS account could not be verified" });
@@ -412,30 +417,30 @@ export async function gatewayFindBillDocuments({ invoiceNumber, poNumber }, deps
 /**
  * Download one bill document's PDF through the Recon Engine's gateway.
  * GET /api/ecm/documents/{uid}/content → { bytes: Uint8Array, contentType, filename }
- * Uses a plain fetch (not gatewayRequest) so the binary body is not JSON-parsed.
+ * Read as a file (not JSON) under one deadline over the answer and the whole PDF,
+ * BILL_DOCUMENT_TIMEOUT_MS (deps.timeoutMs in tests): a gateway that stalls ends as
+ * ECM_UNAVAILABLE ("no complete answer within 300 seconds"), not a hang.
  */
 export async function gatewayFetchBillDocument(uid, deps = {}) {
   await loadReconConfig();
   const baseUrl = RECON_CONFIG.baseUrl;
   const url = `${baseUrl}/api/ecm/documents/${encodeURIComponent(uid)}/content`;
-  const fetchFn = deps.fetch || fetch;
-  let response;
-  try {
-    response = await fetchFn(url, { cache: "no-store", credentials: "include" });
-  } catch (error) {
-    throw new EcmError(ECM_ERROR.UNAVAILABLE, { detail: `could not reach ${new URL(url).origin}` });
-  }
-  if (!response.ok) {
-    let errBody = null;
-    try { errBody = await response.json(); } catch {}
-    throw gatewayError(response, errBody);
-  }
+  const { response, body } = await gatewayRequest(url, { credentials: "include" }, deps.timeoutMs || BILL_DOCUMENT_TIMEOUT_MS, deps, "arrayBuffer");
+  if (!response.ok) throw gatewayError(response, jsonOrNull(body));
   const disposition = response.headers.get("content-disposition") || "";
   const contentType = response.headers.get("content-type") || "application/octet-stream";
   const fnMatch = /filename\*=UTF-8''([^;]+)/i.exec(disposition) || /filename="([^"]+)"/i.exec(disposition);
   const filename = fnMatch ? decodeURIComponent(fnMatch[1]) : uid;
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return { bytes, contentType, filename };
+  return { bytes: new Uint8Array(body), contentType, filename };
+}
+
+/** An answer read as bytes, as JSON (a gateway error's reason), or null when it is not JSON. */
+function jsonOrNull(bytes) {
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null; // not JSON: the status code is the reason
+  }
 }
 
 /**

@@ -543,17 +543,18 @@ export async function runEcmDirectTests({ test, assert, eq }) {
     eq(JSON.stringify([result.uid, result.deduplicated]), JSON.stringify(["g-1", false]), "stored: the PDF is in the document");
   });
 
-  await test("ECM gateway: NIT, LOA and Result need the direct upload; the gateway is not called and the PDF is saved locally", async () => {
+  await test("ECM gateway: NIT, LOA and the Financial Tabulation go to the gateway like every other kind, each PDF with its tender document's title; nothing is saved locally", async () => {
     fresh({ ...CONFIG, ecmBackendAws: true });
     applyReconConfig({ reconBaseUrl: "http://localhost:8000" });
-    const gateway = fakeNuxeo();
-    for (const kind of [ECM_KIND.NIT, ECM_KIND.LOI, ECM_KIND.TENDER_RESULT]) {
+    const gateway = fakeNuxeo({ respond: (c) => (c.url === "http://localhost:8000/api/ecm/documents" ? jsonResponse(201, { uid: `gw-${c.body.get("kind")}`, path: "/gw", title: c.body.get("title"), site: "hosur", deduplicated: false }) : null) });
+    const grouped = [[ECM_KIND.NIT, "T-1 - NIT"], [ECM_KIND.LOI, "T-1 - LOA"], [ECM_KIND.FINANCIAL_TABULATION, "T-1 - Financial Tabulation"]];
+    for (const [kind, title] of grouped) {
       let local = 0;
-      const { ecm } = await saveToEcmOrLocally({ ...IC, kind, fields: { tender_number: "T-1" } }, async () => { local += 1; return { relPath: "x.pdf" }; }, { fetch: gateway, hostPermissions: HOSTS });
-      eq(JSON.stringify([ecm.status, ecm.code, local]), JSON.stringify([ECM_OUTCOME.FAILED, ECM_ERROR.REJECTED, 1]), kind);
-      assert(/need the direct ECM upload/.test(ecm.detail), ecm.detail);
+      const { ecm } = await saveToEcmOrLocally({ ...IC, kind, title, fields: { tender_number: "T-1" } }, async () => { local += 1; return { relPath: "x.pdf" }; }, { fetch: gateway, hostPermissions: HOSTS });
+      eq(JSON.stringify([ecm.status, ecm.uid, local]), JSON.stringify([ECM_OUTCOME.STORED, `gw-${kind}`, 0]), kind);
     }
-    eq(gateway.calls.length, 0, "nothing sent");
+    const posted = gateway.calls.map((c) => [c.url, c.body.get("kind"), c.body.get("title"), c.body.get("fields")]);
+    eq(JSON.stringify(posted), JSON.stringify(grouped.map(([kind, title]) => ["http://localhost:8000/api/ecm/documents", kind, title, JSON.stringify({ tender_number: "T-1" })])), "one POST each, with the title and the tender number; the ECM itself is not called");
   });
 
   await test("ECM direct: on PROD every kind of both sites goes to the one creation folder, opened once", async () => {

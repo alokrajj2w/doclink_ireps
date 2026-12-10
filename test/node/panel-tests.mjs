@@ -1371,3 +1371,41 @@ test('No em or en dash anywhere in DocLink: what the panel shows, the code, the 
   assert.ok(files.length > 100, 'every DocLink file is looked at');
   assert.deepEqual(found, [], 'these lines have an em or en dash');
 });
+
+test('UI text review (10 Dec 2026): the input fields, their labels and placeholders read as approved', async () => {
+  const { fillSelect, relabelOption, ALL_RAILWAYS_LABEL } = await import('../../popup/popup-common.js');
+  const { DOC_TYPE_LABEL } = await import('../../services/download-log.js');
+  const card = $('tpl-doc-card').content;
+  const choice = (root, selector) => root.querySelector(selector).closest('label').textContent.trim();
+  const fieldLabel = (id) => $(id).closest('label').querySelector('.field-label').textContent;
+  // Bill Status (IN2); the CRN / R-NOTE cards (IN4 - IN6)
+  assert.equal(choice(document, 'input[name="opt-range"][value="dateRange"]'), 'Custom date range');
+  assert.deepEqual(['dateRange', 'poNumber'].map((v) => choice(card, `[data-role="range"][value="${v}"]`)), ['Date range', 'PO number']);
+  assert.equal(card.querySelector('[data-role="po"]').placeholder, 'Enter PO number');
+  assert.equal(card.querySelector('[data-role="rly"]').options[0].textContent, 'All railways');
+  // Recon sign-in (IN8, IN9); the download-again question (IN10)
+  assert.deepEqual([$('recon-email').placeholder, $('recon-password').placeholder], ['name@company.com', 'Enter your password']);
+  assert.equal($('redownload-remember').textContent.trim(), 'Apply this choice to the rest of this run');
+  // MA (IN12 - IN14); PO / IC (IN16)
+  assert.equal($('ma-rly').options[0].textContent, 'All railways');
+  assert.deepEqual([fieldLabel('ma-po'), $('ma-po').placeholder], ['PO number (optional)', 'Enter a PO number to search only that PO']);
+  assert.equal($('ma-filter').placeholder, 'Filter by MA number, PO number or unit');
+  assert.deepEqual([fieldLabel('po-ic-number'), $('po-ic-number').placeholder], ['PO number', 'Enter PO number']);
+  // My Downloads (IN18 - IN20)
+  assert.equal($('downloads-destination').querySelector('option[value="ecm"]').textContent, 'ECM (Hosur and Rohtak)');
+  assert.equal($('downloads-type').options[0].textContent, 'All types');
+  assert.deepEqual([DOC_TYPE_LABEL.counter_offer, DOC_TYPE_LABEL.financial_tabulation, DOC_TYPE_LABEL.commercial_tabulation], ['Counter Offer', 'Financial Tabulation', 'Commercial Tabulation']);
+  assert.equal($('downloads-all-wrap').textContent.trim(), 'Show all users (admin)');
+  // Tender Number (IN28); Upload Bill (IN30, IN42)
+  assert.equal($('letter-tender-no').placeholder, 'Enter tender number');
+  assert.equal($('bill-po').placeholder, 'Please enter PO number');
+  assert.equal($('bill-confirm').closest('label').textContent.trim(), 'I confirm the values are correct. Create the bill in IREPS (the header cannot be changed afterwards).');
+
+  // IREPS's railway list calls its first entry "All": the panel shows "All railways" with the same value, and IREPS's list stays as it came
+  const ireps = [{ value: '-1', label: 'All' }, { value: '13', label: 'North Western Railway' }];
+  const select = document.createElement('select');
+  assert.equal(fillSelect(select, relabelOption(ireps, '-1', ALL_RAILWAYS_LABEL), '-1'), true);
+  assert.deepEqual([...select.options].map((o) => [o.value, o.textContent]), [['-1', 'All railways'], ['13', 'North Western Railway']]);
+  assert.equal(select.value, '-1');
+  assert.equal(ireps[0].label, 'All', "IREPS's own list is not changed");
+});

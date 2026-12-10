@@ -93,3 +93,14 @@ export function fillSelect(select, options, fallbackValue) {
   select.value = options.some((o) => o.value === current) ? current : fallbackValue;
   return true;
 }
+
+/** The panel's name for the railway lists' "All" entry (value "-1"); IREPS's own list calls it "All". */
+export const ALL_RAILWAYS_LABEL = "All railways";
+
+/**
+ * IREPS's list ({ value, label }) with the entry of `value` labelled `label`, so the panel can name
+ * IREPS's "All" entry its own way. Anything that is not a list is returned as it is.
+ */
+export function relabelOption(options, value, label) {
+  return Array.isArray(options) ? options.map((o) => (o.value === value ? { ...o, label } : o)) : options;
+}

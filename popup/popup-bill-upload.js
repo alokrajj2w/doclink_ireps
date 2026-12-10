@@ -247,7 +247,7 @@ function renderReceipts(s) {
       el.stepInvoice.hidden = false;
       renderFileStatus();
     });
-    label.append(radio, node("span", "bill-item-title", `${RECEIPT_LABEL[r.source] || r.source} ${r.receiptNo || "-"} - PO ${r.poNo} / ${r.poSr}`));
+    label.append(radio, node("span", "bill-item-title", `${RECEIPT_LABEL[r.source] || r.source} ${r.receiptNo || "-"} · PO ${r.poNo} / Sr. ${r.poSr}`));
     label.append(node("span", "bill-item-detail", [r.qtyText, r.receiptDate, r.roNo && r.roNo !== r.receiptNo ? `RO ${r.roNo}` : null, r.railway].filter(Boolean).join(" - ")));
     if (r.reason) label.append(node("span", "bill-item-note", r.reason));
     li.append(label);

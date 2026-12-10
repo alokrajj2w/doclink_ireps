@@ -22,8 +22,8 @@
  * ({ uid, path, title, site, deduplicated }), and the same EcmError codes, so callers,
  * the local fallback and the panel do not know which path was taken. A document already
  * in the folder (same kind, title, file name and metadata) is not stored twice.
- * Grouped kinds (NIT, LOA, Result: one document per tender) are direct-only, see
- * addToTenderDocument.
+ * Grouped kinds (NIT, LOA, Financial Tabulation: one document per tender): see
+ * addToTenderDocument; through the Recon gateway, the gateway files them.
  *
  * Every request has one deadline (ECM_CONFIG.timeoutMs) over its headers and its body
  * (utils/http.js fetchWithDeadline). A file read the ECM fails for a passing reason (5xx, 408,
